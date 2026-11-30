@@ -24,7 +24,7 @@ export type RmaStatus =
   | "denied"
   | "cancelled";
 
-export type RmaReturnType = "damage" | "seasonal" | "non_seasonal";
+export type RmaReturnType = "damage" | "seasonal" | "non_seasonal" | "discount";
 
 export type RmaActionPanelProps = {
   rmaId: string;
@@ -207,8 +207,8 @@ export default function RmaActionPanel({
         </div>
       )}
 
-      {/* approved — damage */}
-      {status === "approved" && returnType === "damage" && (
+      {/* approved — damage / discount (credit-only, no warehouse leg) */}
+      {status === "approved" && (returnType === "damage" || returnType === "discount") && (
         <div className="space-y-2">
           <Button
             variant="primary"
@@ -219,15 +219,17 @@ export default function RmaActionPanel({
           >
             Issue credit memo
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="w-full"
-            disabled={isBusy}
-            onClick={() => { clearError(); setConfirmReplacementOpen(true); }}
-          >
-            Mark replacement sent
-          </Button>
+          {returnType === "damage" ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full"
+              disabled={isBusy}
+              onClick={() => { clearError(); setConfirmReplacementOpen(true); }}
+            >
+              Mark replacement sent
+            </Button>
+          ) : null}
           <AlreadyCreditedAction
             open={alreadyCreditedOpen}
             onOpenChange={(next) => {
@@ -412,7 +414,7 @@ export default function RmaActionPanel({
       )}
 
       {/* denied — damage or non_seasonal: read-only */}
-      {status === "denied" && (returnType === "damage" || returnType === "non_seasonal") && (
+      {status === "denied" && (returnType === "damage" || returnType === "discount" || returnType === "non_seasonal") && (
         <div className="rounded-md border border-default px-3 py-2 text-sm text-muted">
           This RMA was denied. No further actions are available.
         </div>

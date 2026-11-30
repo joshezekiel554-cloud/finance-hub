@@ -1,7 +1,5 @@
-import type {
-  RmaReturnType,
-  RmaStatus,
-} from "../../db/schema/returns.js";
+import type { RmaReturnType, RmaStatus } from "../../db/schema/returns.js";
+import { isCreditOnlyReturnType } from "../../db/schema/returns.js";
 
 export type RmaAction =
   | "approve"
@@ -76,8 +74,8 @@ export const TRANSITIONS: Record<RmaAction, TransitionRule> = {
     ["approved"],
     "awaiting_warehouse_number",
     ({ returnType }) =>
-      returnType === "damage"
-        ? "damage RMAs do not use warehouse export"
+      isCreditOnlyReturnType(returnType)
+        ? `${returnType} RMAs do not use warehouse export`
         : null,
   ),
   cancel_warehouse_export: allowFrom(
@@ -93,8 +91,8 @@ export const TRANSITIONS: Record<RmaAction, TransitionRule> = {
     currentStatus,
     returnType,
   }) => {
-    if (currentStatus === "approved" && returnType !== "damage") {
-      return "issue_credit_memo from approved is only valid for damage RMAs";
+    if (currentStatus === "approved" && !isCreditOnlyReturnType(returnType)) {
+      return "issue_credit_memo from approved is only valid for damage/discount RMAs";
     }
     return null;
   }),

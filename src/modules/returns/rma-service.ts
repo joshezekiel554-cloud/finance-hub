@@ -14,6 +14,8 @@ import {
   type RmaItem,
   type RmaReturnType,
   type RmaStatus,
+  creditMemoPrefix,
+  isCreditOnlyReturnType,
 } from "../../db/schema/returns.js";
 import { customers } from "../../db/schema/customers.js";
 import { appSettings } from "../../db/schema/app-settings.js";
@@ -215,7 +217,7 @@ export type ApproveRmaResult =
 // the previous one is wasted (sequence gets a gap). This matches how
 // QBO itself behaves with its own auto-numbered docs and is the
 // simpler design vs reusing-on-revert.
-async function allocateDamageCmNumber(): Promise<string> {
+async function allocateDamageCmNumber(prefix: "DC" | "CR" = "DC"): Promise<string> {
   return await db.transaction(async (tx) => {
     const rows = await tx
       .select()
@@ -246,7 +248,7 @@ async function allocateDamageCmNumber(): Promise<string> {
         .set({ value: String(next + 1) })
         .where(eq(appSettings.key, "damage_cm_number_next"));
     }
-    return `DC${next}`;
+    return `${prefix}${next}`;
   });
 }
 
@@ -268,8 +270,10 @@ export async function approveRma(
   // via the app_settings counter. Concurrent approves serialise on the
   // counter row so they can't collide on the same number.
   // For seasonal/non-seasonal: rmaNumber stays null until set_warehouse_number.
-  const rmaNumber =
-    current.returnType === "damage" ? await allocateDamageCmNumber() : null;
+  // Discount (CR#####) shares the damage counter so DC/CR never reuse a number.
+  const rmaNumber = isCreditOnlyReturnType(current.returnType)
+    ? await allocateDamageCmNumber(creditMemoPrefix(current.returnType))
+    : null;
 
   // --- Eligibility check for seasonal / non-seasonal ---
   let eligibilityPatch: {
@@ -2032,7 +2036,7 @@ export async function revertToDraft(
       // Damage RMAs keep their DC-... rmaNumber (it's just a deterministic
       // timestamp); seasonal/non-seasonal had it set to the warehouse tx#
       // which is no longer valid → clear it.
-      rmaNumber: current.returnType === "damage" ? current.rmaNumber : null,
+      rmaNumber: isCreditOnlyReturnType(current.returnType) ? current.rmaNumber : null,
       extensivTxNumber: null,
       extensivExportGeneratedAt: null,
       sentToWarehouseAt: null,

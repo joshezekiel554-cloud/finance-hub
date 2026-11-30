@@ -28,8 +28,22 @@ export const RMA_STATUSES = [
 ] as const;
 export type RmaStatus = (typeof RMA_STATUSES)[number];
 
-export const RMA_RETURN_TYPES = ["damage", "seasonal", "non_seasonal"] as const;
+// "discount" (2026-11-30): a credit memo for a discount given on items —
+// runs through the damage flow (no warehouse, no photos, approve then credit
+// memo) but its CM number is CR##### (sharing the DC##### counter) and its
+// lines post to the configured Discount item in QBO (rma_discount_item_id).
+export const RMA_RETURN_TYPES = ["damage", "seasonal", "non_seasonal", "discount"] as const;
 export type RmaReturnType = (typeof RMA_RETURN_TYPES)[number];
+
+/** Credit-only types: no warehouse leg; approve allocates a DC/CR number. */
+export function isCreditOnlyReturnType(t: string | null | undefined): t is "damage" | "discount" {
+  return t === "damage" || t === "discount";
+}
+
+/** QBO DocNumber prefix for a credit-only type's allocated number. */
+export function creditMemoPrefix(t: "damage" | "discount"): "DC" | "CR" {
+  return t === "discount" ? "CR" : "DC";
+}
 
 export const RMA_RESOLUTION_TYPES = ["credit", "replacement"] as const;
 export type RmaResolutionType = (typeof RMA_RESOLUTION_TYPES)[number];
@@ -116,6 +130,7 @@ export const RMA_ITEM_CLASSIFICATIONS = [
   "seasonal_prior",
   "non_seasonal",
   "damage",
+  "discount",
 ] as const;
 export type RmaItemClassification = (typeof RMA_ITEM_CLASSIFICATIONS)[number];
 

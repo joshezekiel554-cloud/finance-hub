@@ -54,6 +54,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { QboItemPicker, type QbItemHit } from "../components/qbo-item-picker";
 import { cn } from "../lib/cn";
+import { defaultCustomerMemo } from "../../modules/returns/credit-memo-kind";
 
 const creditMemoCreateRouteApi = getRouteApi("/returns/$rmaId/credit-memo");
 
@@ -79,7 +80,7 @@ type RmaDetailDto = {
   rmaNumber: string | null;
   customerId: string;
   qbCustomerId: string | null;
-  returnType: "damage" | "seasonal" | "non_seasonal";
+  returnType: "damage" | "seasonal" | "non_seasonal" | "discount";
   status: string;
   totalValue: string;
   // damages_note is the operator's free-text "what was wrong" written in
@@ -186,6 +187,7 @@ export default function CreditMemoCreatePage() {
     },
     staleTime: 0,
   });
+  const isDiscount = rmaQuery.data?.returnType === "discount";
 
   const customerQuery = useQuery<CustomerDetailResponse>({
     enabled: !!rmaQuery.data?.customerId,
@@ -453,12 +455,7 @@ export default function CreditMemoCreatePage() {
     const rma = rmaQuery.data;
     if (!rma) return;
     if (memo !== "") return;
-    const standardMemo =
-      rma.returnType === "damage"
-        ? "damaged items"
-        : rma.returnType === "seasonal"
-          ? "seasonal returns"
-          : "returns";
+    const standardMemo = defaultCustomerMemo(rma.returnType);
     setMemo(standardMemo);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rmaQuery.data]);
@@ -940,16 +937,17 @@ export default function CreditMemoCreatePage() {
       <Card>
         <CardBody className="space-y-1">
           <label className="text-sm font-semibold">
-            Damages reported by warehouse
+            {isDiscount ? "Reason for discount" : "Damages reported by warehouse"}
           </label>
           <p className="text-xs text-secondary">
-            Free-text — appears on the credit memo memo. Mention damaged
-            SKUs and reason.
+            {isDiscount
+              ? "Free-text — appears on the credit memo memo as \"Reason for discount: …\"."
+              : "Free-text — appears on the credit memo memo. Mention damaged SKUs and reason."}
           </p>
           <textarea
             value={damagesDraft}
             onChange={(e) => setDamagesDraft(e.target.value)}
-            placeholder="e.g., MMCSL03G x2 cracked"
+            placeholder={isDiscount ? "e.g., agreed 10% off for the large order" : "e.g., MMCSL03G x2 cracked"}
             rows={3}
             className="w-full rounded-md border border-default bg-base px-2 py-1 text-sm"
           />

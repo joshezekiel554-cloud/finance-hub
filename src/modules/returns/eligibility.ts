@@ -279,6 +279,7 @@ export async function runEligibility(
         break;
       case "non_seasonal":
       case "damage":
+      case "discount":
         proposedNonSeasonal += amt;
         break;
     }
