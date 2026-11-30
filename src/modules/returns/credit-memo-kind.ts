@@ -54,6 +54,18 @@ type QboLine = {
 };
 
 /**
+ * Discount CMs let the operator type the line's credit TOTAL. QBO derives
+ * Amount from Qty × UnitPrice, so turn the typed total into a unit price
+ * (4dp, QBO's precision). Returns null for an unusable qty/total.
+ */
+export function unitPriceForTotal(total: string, qty: string): string | null {
+  const t = Number(total);
+  const q = Number(qty);
+  if (total.trim() === "" || !Number.isFinite(t) || t < 0 || !Number.isFinite(q) || q <= 0) return null;
+  return String(Math.round((t / q) * 10000) / 10000);
+}
+
+/**
  * Discount CMs: re-point each goods line (isFee[i] false) at the Discount
  * item, keeping Qty/UnitPrice/Amount/tax and the product description.
  */

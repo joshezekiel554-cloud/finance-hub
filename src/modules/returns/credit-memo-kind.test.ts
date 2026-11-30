@@ -4,6 +4,7 @@ import {
   creditMemoDocNumber,
   defaultCustomerMemo,
   pointLinesAtDiscountItem,
+  unitPriceForTotal,
 } from "./credit-memo-kind.js";
 import { creditMemoPrefix, isCreditOnlyReturnType } from "../../db/schema/returns.js";
 import { validateTransition } from "./rma-state.js";
@@ -48,6 +49,15 @@ describe("discount credit memo (CR#####)", () => {
     expect(out[0]!.Amount).toBe(40);
     expect(out[0]!.SalesItemLineDetail.UnitPrice).toBe(40);
     expect(out[1]!.SalesItemLineDetail.ItemRef.value).toBe("2375");
+  });
+
+  it("typing a line total sets the unit price so the CM credits exactly that (alice: $25 on qty 4)", () => {
+    expect(unitPriceForTotal("25", "4")).toBe("6.25");
+    expect(Math.round(4 * Number(unitPriceForTotal("25", "4")) * 100) / 100).toBe(25);
+    expect(unitPriceForTotal("10", "3")).toBe("3.3333");
+    expect(unitPriceForTotal("", "4")).toBeNull();
+    expect(unitPriceForTotal("25", "0")).toBeNull();
+    expect(unitPriceForTotal("-5", "1")).toBeNull();
   });
 
   it("refuses to send with no Discount item configured", () => {

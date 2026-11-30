@@ -54,7 +54,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { QboItemPicker, type QbItemHit } from "../components/qbo-item-picker";
 import { cn } from "../lib/cn";
-import { defaultCustomerMemo } from "../../modules/returns/credit-memo-kind";
+import { defaultCustomerMemo, unitPriceForTotal } from "../../modules/returns/credit-memo-kind";
 
 const creditMemoCreateRouteApi = getRouteApi("/returns/$rmaId/credit-memo");
 
@@ -1009,6 +1009,7 @@ export default function CreditMemoCreatePage() {
                     <LineRow
                       key={line.key}
                       line={line}
+                      totalEditable={isDiscount}
                       onChange={(patch) => updateLine(idx, patch)}
                       onDelete={() => deleteLine(idx)}
                     />
@@ -1296,8 +1297,11 @@ function LineRow({
   line,
   onChange,
   onDelete,
+  totalEditable = false,
 }: {
   line: Line;
+  /** Discount CMs: the operator can type the line's credit total. */
+  totalEditable?: boolean;
   onChange: (patch: Partial<Line>) => void;
   onDelete: () => void;
 }) {
@@ -1408,9 +1412,26 @@ function LineRow({
         />
       </td>
 
-      {/* Total — computed display. */}
+      {/* Total — computed display; editable for discount credits (sets
+          unit price = total ÷ qty so QBO's Qty × UnitPrice equals it). */}
       <td className="px-3 py-2 text-right align-top tabular-nums">
-        ${total.toFixed(2)}
+        {totalEditable ? (
+          <Input
+            type="number"
+            min="0"
+            step="0.01"
+            aria-label="Line credit total"
+            defaultValue={total.toFixed(2)}
+            key={`${line.key}-${line.receivedQty}-${line.unitPrice}`}
+            onBlur={(e) => {
+              const price = unitPriceForTotal(e.target.value, line.receivedQty);
+              if (price !== null) onChange({ unitPrice: price });
+            }}
+            className="w-full text-right tabular-nums"
+          />
+        ) : (
+          `$${total.toFixed(2)}`
+        )}
       </td>
 
       {/* Delete */}
