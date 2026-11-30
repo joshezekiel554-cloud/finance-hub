@@ -1745,6 +1745,8 @@ function ReturnsSection() {
     settingsQuery.data?.settings.rma_shipping_fee_item_id ?? "";
   const initialRestockingFeeItemId =
     settingsQuery.data?.settings.rma_restocking_fee_item_id ?? "";
+  const initialDiscountItemId =
+    settingsQuery.data?.settings.rma_discount_item_id ?? "";
   const initialDamageCmNumberNext =
     settingsQuery.data?.settings.damage_cm_number_next ?? "38771";
 
@@ -1754,6 +1756,7 @@ function ReturnsSection() {
     useState<string>("");
   const [restockingFeeItemIdDraft, setRestockingFeeItemIdDraft] =
     useState<string>("");
+  const [discountItemIdDraft, setDiscountItemIdDraft] = useState<string>("");
   const [damageCmNumberNextDraft, setDamageCmNumberNextDraft] =
     useState<string>("");
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -1765,6 +1768,7 @@ function ReturnsSection() {
       setWarehouseEmailDraft(initialWarehouseEmail);
       setShippingFeeItemIdDraft(initialShippingFeeItemId);
       setRestockingFeeItemIdDraft(initialRestockingFeeItemId);
+      setDiscountItemIdDraft(initialDiscountItemId);
       setDamageCmNumberNextDraft(initialDamageCmNumberNext);
     }
   }, [
@@ -1773,6 +1777,7 @@ function ReturnsSection() {
     initialWarehouseEmail,
     initialShippingFeeItemId,
     initialRestockingFeeItemId,
+    initialDiscountItemId,
     initialDamageCmNumberNext,
   ]);
 
@@ -1784,6 +1789,8 @@ function ReturnsSection() {
     shippingFeeItemIdDraft.trim() !== initialShippingFeeItemId.trim();
   const restockingFeeDirty =
     restockingFeeItemIdDraft.trim() !== initialRestockingFeeItemId.trim();
+  const discountItemDirty =
+    discountItemIdDraft.trim() !== initialDiscountItemId.trim();
   const damageCmNumberNextDirty =
     damageCmNumberNextDraft.trim() !== initialDamageCmNumberNext.trim();
   const dirty =
@@ -1791,6 +1798,7 @@ function ReturnsSection() {
     warehouseEmailDirty ||
     shippingFeeDirty ||
     restockingFeeDirty ||
+    discountItemDirty ||
     damageCmNumberNextDirty;
 
   const saveMutation = useMutation({
@@ -1805,6 +1813,8 @@ function ReturnsSection() {
         body.rma_shipping_fee_item_id = shippingFeeItemIdDraft.trim();
       if (restockingFeeDirty)
         body.rma_restocking_fee_item_id = restockingFeeItemIdDraft.trim();
+      if (discountItemDirty)
+        body.rma_discount_item_id = discountItemIdDraft.trim();
       if (damageCmNumberNextDirty)
         body.damage_cm_number_next = damageCmNumberNextDraft.trim();
       const res = await fetch("/api/app-settings", {
@@ -1912,6 +1922,31 @@ function ReturnsSection() {
 
         <div>
           <label
+            htmlFor="rma-discount-item-id"
+            className="block text-sm font-medium text-secondary"
+          >
+            Discount credit QBO Item ID
+          </label>
+          <p className="mt-0.5 text-xs text-muted">
+            QBO Item id that discount credit memos (CR#####) post their lines
+            to, so discounts show as their own figure in QBO instead of
+            reducing product sales. Create a service item in QBO (e.g.
+            "Discount Given", pointed at the account your accountant wants),
+            then paste its numeric Item.Id here. Leave empty and discount
+            credits will refuse to send.
+          </p>
+          <Input
+            id="rma-discount-item-id"
+            type="text"
+            placeholder="e.g. 2390"
+            value={discountItemIdDraft}
+            onChange={(e) => setDiscountItemIdDraft(e.target.value)}
+            className="mt-2 font-mono text-xs"
+          />
+        </div>
+
+        <div>
+          <label
             htmlFor="rma-restocking-fee-item-id"
             className="block text-sm font-medium text-secondary"
           >
@@ -1938,11 +1973,11 @@ function ReturnsSection() {
             htmlFor="damage-cm-number-next"
             className="block text-sm font-medium text-secondary"
           >
-            Next damage credit-memo number
+            Next damage / discount credit-memo number
           </label>
           <p className="mt-0.5 text-xs text-muted">
             Sequential counter used as the QBO DocNumber for damage CMs
-            (formatted as <code className="rounded bg-elevated px-1">DC#####</code>).
+            (formatted as <code className="rounded bg-elevated px-1">DC#####</code>, or <code className="rounded bg-elevated px-1">CR#####</code> for discount credits — one shared counter so the numbers never repeat).
             Auto-increments at every damage RMA approve. Adjust here if you
             need to seed a different starting number or correct after an
             accidental increment. Seasonal + non-seasonal CMs use{" "}

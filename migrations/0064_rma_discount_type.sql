@@ -1,0 +1,2 @@
+ALTER TABLE `rma_items` MODIFY COLUMN `classification` enum('seasonal_current','seasonal_prior','non_seasonal','damage','discount') NOT NULL;--> statement-breakpoint
+ALTER TABLE `rmas` MODIFY COLUMN `return_type` enum('damage','seasonal','non_seasonal','discount') NOT NULL;

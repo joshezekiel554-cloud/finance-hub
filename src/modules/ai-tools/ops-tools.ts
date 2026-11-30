@@ -418,7 +418,7 @@ export const RMA_STATUS_LABEL: Record<RmaStatus, string> = {
   cancelled: "Cancelled",
 };
 
-const RETURN_TYPE_LABEL = { damage: "Damage", seasonal: "Seasonal", non_seasonal: "Non-seasonal" } as const;
+const RETURN_TYPE_LABEL = { damage: "Damage", seasonal: "Seasonal", non_seasonal: "Non-seasonal", discount: "Discount" } as const;
 
 /** Statuses where the customer is still expected to ship goods back. */
 export const AWAITING_PARCEL_STATUSES = ["approved", "awaiting_warehouse_number", "sent_to_warehouse"] as const;
@@ -506,10 +506,10 @@ function countBy<T>(items: T[], key: (t: T) => string): Record<string, number> {
   return out;
 }
 
-const returnTypeSchema = z.enum(["damage", "seasonal", "non_seasonal"]).optional();
+const returnTypeSchema = z.enum(["damage", "seasonal", "non_seasonal", "discount"]).optional();
 const RETURN_TYPE_PROP = {
   type: "string",
-  enum: ["damage", "seasonal", "non_seasonal"],
+  enum: ["damage", "seasonal", "non_seasonal", "discount"],
   description: "Optional: only this kind of return.",
 };
 

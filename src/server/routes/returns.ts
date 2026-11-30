@@ -41,6 +41,11 @@ import { parseReturnRequestEmail } from "../../modules/returns/parser.js";
 import { getSourceInvoiceTaxStatus } from "../../modules/returns/source-invoice-tax.js";
 import { classifyOperatorFeeLine } from "../../modules/returns/credit-memo-builder.js";
 import { loadAppSettings } from "../../modules/statements/settings.js";
+import {
+  assertDiscountItemConfigured,
+  creditMemoDocNumber,
+  pointLinesAtDiscountItem,
+} from "../../modules/returns/credit-memo-kind.js";
 import { getPriorInvoiceItems } from "../../modules/returns/prior-invoice-check.js";
 import {
   RMA_RETURN_TYPES,
@@ -701,7 +706,16 @@ const returnsRoute: FastifyPluginAsync = async (app) => {
         (line, i) => feeKinds[i] === null && line.taxable,
       );
 
-      const qboLines: CreditMemoLine[] = body.lines.map((line, i) => {
+      if (rma.returnType === "discount") {
+        try {
+          assertDiscountItemConfigured(settings.rma_discount_item_id);
+        } catch (err) {
+          reply.code(409);
+          return { error: err instanceof Error ? err.message : "discount item not configured" };
+        }
+      }
+
+      const builtLines: CreditMemoLine[] = body.lines.map((line, i) => {
         const qty = parseFloat(line.quantity);
         const unitPrice = parseFloat(line.unitPrice);
         const amount = Math.round(qty * unitPrice * 100) / 100;
@@ -724,20 +738,20 @@ const returnsRoute: FastifyPluginAsync = async (app) => {
       // matching numbering. damage = rmaNumber as-is (DC#####); seasonal
       // / non_seasonal = `${rmaNumber}CR`. QBO's "Custom transaction
       // numbers" must be ON.
-      const rmaNumber = rma.rmaNumber;
-      const docNumber =
-        rma.returnType === "damage"
-          ? (rmaNumber ?? undefined)
-          : rmaNumber
-            ? `${rmaNumber}CR`
-            : undefined;
+      // Discount CMs: goods lines post to the Discount item (fees keep theirs).
+      const qboLines: CreditMemoLine[] =
+        rma.returnType === "discount"
+          ? pointLinesAtDiscountItem(builtLines, settings.rma_discount_item_id, (i) => feeKinds[i] !== null)
+          : builtLines;
+      const docNumber = creditMemoDocNumber(rma.returnType, rma.rmaNumber);
 
       // Compose CustomerMemo: base memo plus optional damages note.
       // The create page splits damages into its own field; the operator
       // is not expected to merge them by hand.
       const damagesTrimmed = body.damagesNote?.trim();
+      const notePrefix = rma.returnType === "discount" ? "Reason for discount" : "Damages";
       const memoComposed = damagesTrimmed
-        ? `${body.memo}\n\nDamages: ${damagesTrimmed}`
+        ? `${body.memo}\n\n${notePrefix}: ${damagesTrimmed}`
         : body.memo;
 
       const payload: Record<string, unknown> = {

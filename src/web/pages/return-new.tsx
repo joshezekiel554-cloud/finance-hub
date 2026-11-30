@@ -27,12 +27,13 @@ type CustomerDetail = {
   primaryEmail: string | null;
 };
 
-type RmaReturnType = "damage" | "seasonal" | "non_seasonal";
+type RmaReturnType = "damage" | "seasonal" | "non_seasonal" | "discount";
 
 const RETURN_TYPE_LABELS: Record<RmaReturnType, string> = {
   damage: "Damage",
   seasonal: "Seasonal",
   non_seasonal: "Non-seasonal",
+  discount: "Discount",
 };
 
 export default function ReturnNewPage() {
@@ -267,7 +268,7 @@ export default function ReturnNewPage() {
           </CardHeader>
           <CardBody>
             <div className="flex gap-4">
-              {(["damage", "seasonal", "non_seasonal"] as RmaReturnType[]).map((type) => (
+              {(["damage", "discount", "seasonal", "non_seasonal"] as RmaReturnType[]).map((type) => (
                 <label key={type} className="flex cursor-pointer items-center gap-2">
                   <input
                     type="radio"
@@ -285,8 +286,10 @@ export default function ReturnNewPage() {
       )}
 
       {/* Damage — multi-step wizard */}
-      {selectedCustomer && returnType === "damage" && selectedCustomer.qbCustomerId && (
+      {selectedCustomer && (returnType === "damage" || returnType === "discount") && selectedCustomer.qbCustomerId && (
         <DamageWizard
+          key={returnType}
+          kind={returnType}
           customer={{
             id: selectedCustomer.id,
             qbCustomerId: selectedCustomer.qbCustomerId,
@@ -301,7 +304,7 @@ export default function ReturnNewPage() {
           }}
         />
       )}
-      {selectedCustomer && returnType === "damage" && !selectedCustomer.qbCustomerId && (
+      {selectedCustomer && (returnType === "damage" || returnType === "discount") && !selectedCustomer.qbCustomerId && (
         <div className="flex items-center gap-2 rounded-md border border-accent-danger/30 bg-accent-danger/10 px-3 py-2 text-sm text-accent-danger">
           <AlertCircle className="size-4 shrink-0" />
           This customer has no QBO customer id — cannot create an RMA.

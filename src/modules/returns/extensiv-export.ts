@@ -53,7 +53,7 @@ export type ExtensivExportInput = {
 
 // Mirrors RMA_RETURN_TYPES in db/schema/returns.ts. Kept structural rather
 // than imported so this builder stays a pure, schema-free module.
-export type RmaReturnTypeLike = "damage" | "seasonal" | "non_seasonal";
+export type RmaReturnTypeLike = "damage" | "seasonal" | "non_seasonal" | "discount";
 
 export type ExtensivExportFile = {
   filename: string;
@@ -85,6 +85,7 @@ export function sanitizeFilenamePart(s: string): string {
 export function returnTypeLabel(type: RmaReturnTypeLike | undefined): string {
   if (type === "non_seasonal") return "Non Seasonal";
   if (type === "damage") return "Damage";
+  if (type === "discount") return "Discount";
   return "Seasonal";
 }
 

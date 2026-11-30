@@ -1,6 +1,12 @@
 import type { Rma, RmaItem } from "../../db/schema/returns.js";
 import { QboClient } from "../../integrations/qb/client.js";
 import { loadAppSettings } from "../statements/settings.js";
+import {
+  assertDiscountItemConfigured,
+  creditMemoDocNumber,
+  defaultCustomerMemo,
+  pointLinesAtDiscountItem,
+} from "./credit-memo-kind.js";
 
 export type BuildAndPushInput = {
   rma: Rma;
@@ -204,6 +210,12 @@ export async function buildAndPushCreditMemo(
   // Cheap (single SELECT) — and saves needing to thread settings
   // through every caller.
   const settings = await loadAppSettings();
+  // Discount CMs post goods lines to the configured Discount item.
+  let discountItemId: string | null = null;
+  if (input.rma.returnType === "discount") {
+    assertDiscountItemConfigured(settings.rma_discount_item_id);
+    discountItemId = settings.rma_discount_item_id;
+  }
 
   const lines: Array<{
     DetailType: "SalesItemLineDetail";
@@ -252,6 +264,9 @@ export async function buildAndPushCreditMemo(
       },
     });
   }
+
+  // Lines before this index are goods lines; after are fee deductions.
+  const goodsLineCount = lines.length;
 
   // Shipping deduction negative line
   if (input.shippingDeduction != null) {
@@ -306,29 +321,18 @@ export async function buildAndPushCreditMemo(
   // is assumed enabled. rmaNumber is guaranteed non-null at this point
   // because the state machine forces approve (damage) or
   // setWarehouseNumber (seasonal/non_seasonal) before reaching `received`.
-  const rmaNumber = input.rma.rmaNumber;
-  const docNumber =
-    input.rma.returnType === "damage"
-      ? (rmaNumber ?? undefined)
-      : rmaNumber
-        ? `${rmaNumber}CR`
-        : undefined;
+  const docNumber = creditMemoDocNumber(input.rma.returnType, input.rma.rmaNumber);
 
   // CustomerMemo prints on the QBO CM PDF the customer receives. Plain-
   // English summary by return type — no rmaNumber so the customer sees
   // a readable phrase, not an internal id. Operators can grep QBO by
   // DocNumber if they need to find a specific CM.
-  const customerMemo =
-    input.rma.returnType === "damage"
-      ? "damaged items"
-      : input.rma.returnType === "seasonal"
-        ? "seasonal returns"
-        : "returns";
+  const customerMemo = defaultCustomerMemo(input.rma.returnType);
 
   const payload: Record<string, unknown> = {
     CustomerRef: { value: input.rma.qbCustomerId },
     CustomerMemo: { value: customerMemo },
-    Line: lines,
+    Line: discountItemId ? pointLinesAtDiscountItem(lines, discountItemId, (i) => i >= goodsLineCount) : lines,
   };
 
   if (docNumber !== undefined) {

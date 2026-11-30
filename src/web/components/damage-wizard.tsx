@@ -60,6 +60,12 @@ export type DamageWizardProps = {
   initialRmaId?: string | null;
   /** Called once the credit memo dialog confirms the email was sent. */
   onCompleted?: (rmaId: string) => void;
+  /**
+   * "damage" (default) or "discount" — the discount credit flow reuses this
+   * wizard: same items → approve → credit memo steps, no photo upload, and
+   * the CM is numbered CR##### and posted to the QBO Discount item.
+   */
+  kind?: "damage" | "discount";
 };
 
 type RmaSummary = {
@@ -92,6 +98,7 @@ export default function DamageWizard({
   customer,
   initialRmaId = null,
   onCompleted,
+  kind = "damage",
 }: DamageWizardProps) {
   const queryClient = useQueryClient();
 
@@ -208,7 +215,7 @@ export default function DamageWizard({
         body: JSON.stringify({
           customerId: customer.id,
           qbCustomerId: customer.qbCustomerId,
-          returnType: "damage",
+          returnType: kind,
           notes: notes || null,
         }),
       });
@@ -295,7 +302,7 @@ export default function DamageWizard({
               name: it.name,
               quantity: it.quantity,
               unitPrice: it.unitPrice,
-              classification: "damage",
+              classification: kind,
               listUnitPrice: it.listUnitPrice ?? null,
               invoiceDiscountPct: it.invoiceDiscountPct ?? null,
               reason: it.reason || null,
@@ -413,7 +420,8 @@ export default function DamageWizard({
             setOverriddenWarnings((prev) => ({ ...prev, [localKey]: true }))
           }
           priorItemsLoading={priorItemsQuery.isPending}
-          showPhotos={!!rmaId}
+          showPhotos={!!rmaId && kind === "damage"}
+          kind={kind}
           onNext={() => setStepIndex(1)}
           canProceed={hasResolvedItems}
         />
@@ -423,6 +431,7 @@ export default function DamageWizard({
     case 1:
       stepContent = (
         <StepDecide
+          kind={kind}
           items={items}
           isPending={
             approveMutation.isPending || createRmaMutation.isPending
@@ -585,6 +594,7 @@ function StepItems({
   onOverrideWarning,
   priorItemsLoading,
   showPhotos,
+  kind,
   onNext,
   canProceed,
 }: {
@@ -599,6 +609,7 @@ function StepItems({
   onOverrideWarning: (localKey: string) => void;
   priorItemsLoading: boolean;
   showPhotos: boolean;
+  kind: "damage" | "discount";
   onNext: () => void;
   canProceed: boolean;
 }) {
@@ -677,7 +688,11 @@ function StepItems({
           <textarea
             value={notes}
             onChange={(e) => onNotesChange(e.target.value)}
-            placeholder="Any context on this damage return — visible to operators only."
+            placeholder={
+              kind === "discount"
+                ? "Why this discount is being given — visible to operators only."
+                : "Any context on this damage return — visible to operators only."
+            }
             rows={3}
             className="w-full rounded-md border border-default bg-base px-2 py-1.5 text-sm"
           />
@@ -705,7 +720,9 @@ function StepDecide({
   onApprove,
   onDeny,
   onPrev,
+  kind = "damage",
 }: {
+  kind?: "damage" | "discount";
   items: RmaItemRow[];
   isPending: boolean;
   error: Error | null;
@@ -727,9 +744,9 @@ function StepDecide({
       <CardHeader>
         <h2 className="text-base font-semibold">Approve or deny</h2>
         <p className="mt-1 text-xs text-muted">
-          Approving here records the damage RMA and proceeds to the credit
-          memo step. The customer is NOT emailed at this stage — the credit
-          memo email is the only customer-facing message in the damage flow.
+          Approving here records the {kind === "discount" ? "discount credit" : "damage RMA"} and proceeds to the
+          credit memo step{kind === "discount" ? " (numbered CR#####)" : ""}. The customer is NOT emailed at this
+          stage — the credit memo email is the only customer-facing message in this flow.
         </p>
       </CardHeader>
       <CardBody className="space-y-3">

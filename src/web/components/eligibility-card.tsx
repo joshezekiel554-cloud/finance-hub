@@ -81,7 +81,7 @@ export default function EligibilityCard({
       setBreakdown(null);
       return;
     }
-    const countingItems = items.filter((i) => i.classification !== "damage");
+    const countingItems = items.filter((i) => i.classification !== "damage" && i.classification !== "discount");
     if (countingItems.length === 0) {
       setBreakdown(null);
       return;

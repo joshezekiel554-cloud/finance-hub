@@ -94,12 +94,14 @@ const TYPE_LABELS: Record<RmaReturnType, string> = {
   damage: "Damage",
   seasonal: "Seasonal",
   non_seasonal: "Non-seasonal",
+  discount: "Discount",
 };
 
 const TYPE_TONES: Record<RmaReturnType, BadgeTone> = {
   damage: "high",
   seasonal: "info",
   non_seasonal: "medium",
+  discount: "info",
 };
 
 // ---- Page -------------------------------------------------------------------

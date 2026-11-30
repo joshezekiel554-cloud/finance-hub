@@ -24,7 +24,7 @@ type RmaStatus =
   | "denied"
   | "cancelled";
 
-type RmaReturnType = "damage" | "seasonal" | "non_seasonal";
+type RmaReturnType = "damage" | "seasonal" | "non_seasonal" | "discount";
 
 export type ReturnsKanbanRow = {
   id: string;
@@ -44,12 +44,14 @@ const TYPE_LABELS: Record<RmaReturnType, string> = {
   damage: "Damage",
   seasonal: "Seasonal",
   non_seasonal: "Non-seasonal",
+  discount: "Discount",
 };
 
 const TYPE_TONES: Record<RmaReturnType, "high" | "info" | "medium"> = {
   damage: "high",
   seasonal: "info",
   non_seasonal: "medium",
+  discount: "info",
 };
 
 // Logical column → which DB statuses it contains. "closed" combines the two

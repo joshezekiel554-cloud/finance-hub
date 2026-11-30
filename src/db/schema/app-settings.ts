@@ -62,6 +62,9 @@ export const APP_SETTING_KEYS = [
   // CM builder throws a clear error if a deduction is requested,
   // refusing to silently issue against a wrong item.
   "rma_shipping_fee_item_id",
+  // QBO Item id that discount credit memo (CR#####) lines post to, so
+  // discounts show as their own figure in QBO. Empty = discount CMs refuse to send.
+  "rma_discount_item_id",
   "rma_restocking_fee_item_id",
   // Sequential counter for damage credit memo DocNumbers (DC#####).
   // Allocated atomically at approve time via SELECT FOR UPDATE on

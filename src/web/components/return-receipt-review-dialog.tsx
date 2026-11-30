@@ -75,7 +75,7 @@ type RmaDetail = {
   rmaNumber: string | null;
   customerId: string;
   qbCustomerId: string | null;
-  returnType: "damage" | "seasonal" | "non_seasonal";
+  returnType: "damage" | "seasonal" | "non_seasonal" | "discount";
   status: string;
   items: RmaItem[];
 };
@@ -307,7 +307,7 @@ export default function ReturnReceiptReviewDialog({
   const [showFromReceipt, setShowFromReceipt] = useState(false);
   const [frCustomerSearch, setFrCustomerSearch] = useState("");
   const [frCustomer, setFrCustomer] = useState<QbCustomerHit | null>(null);
-  const [frReturnType, setFrReturnType] = useState<"damage" | "seasonal" | "non_seasonal">("damage");
+  const [frReturnType, setFrReturnType] = useState<"damage" | "seasonal" | "non_seasonal" | "discount">("damage");
 
   // Customer search for the "Create RMA from receipt" path. Pattern mirrors
   // CustomerPicker in src/web/pages/return-new.tsx — TanStack Query handles

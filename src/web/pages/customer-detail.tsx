@@ -4477,7 +4477,7 @@ type RmaStatus =
   | "denied"
   | "cancelled";
 
-type RmaReturnType = "damage" | "seasonal" | "non_seasonal";
+type RmaReturnType = "damage" | "seasonal" | "non_seasonal" | "discount";
 
 type RmaRow = {
   id: string;
@@ -4523,6 +4523,7 @@ const RMA_TYPE_LABELS: Record<RmaReturnType, string> = {
   damage: "Damage",
   seasonal: "Seasonal",
   non_seasonal: "Non-seasonal",
+  discount: "Discount",
 };
 
 // Statuses that are considered "open" (in-flight / pending resolution).
