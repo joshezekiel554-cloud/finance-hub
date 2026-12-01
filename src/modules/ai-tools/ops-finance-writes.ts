@@ -767,7 +767,7 @@ export const OPS_FINANCE_WRITES: ToolDef[] = [
   ),
   hubWriteTool(
     "set_promise",
-    "Propose recording a customer's promise to pay by a date (e.g. from an email or call: \"she'll pay Friday\"). This pauses chase emails to them and the customer emails on their held orders until that day (the orders stay held), and notes it on their timeline. Work out the date from what they said (today up to 60 days ahead); quote their words in note. Finance admins only.",
+    "Propose recording a customer's promise to pay by a date (e.g. from an email or call: \"she'll pay Friday\"). This pauses chase emails to them and the customer emails on their held orders until that day (the orders stay held), and notes it on their timeline. Work out the calendar date from what they said (\"Friday\" = the coming Friday, counted from today's date) and say the weekday with the date when you tell the user (e.g. \"Fri 5 Dec\"), so a wrong day is easy to spot; today up to 60 days ahead. Quote their words in note. Finance admins only.",
     SET_PROMISE_SCHEMA,
   ),
   hubWriteTool("clear_promise", "Propose clearing a customer's promise to pay (e.g. they broke it) — chasing resumes. Finance admins only.", CLEAR_PROMISE_SCHEMA),
