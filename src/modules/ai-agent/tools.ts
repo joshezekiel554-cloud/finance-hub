@@ -49,6 +49,7 @@ import { env } from "../../lib/env.js";
 import { EditInvoiceArgs, type EditInvoiceArgsT } from "../invoice-edit/service.js";
 import { HoldOrderArgs, PauseChaseArgs, ReleaseOrderArgs, SetHoldRuleArgs } from "../hold-orders/chat-tools.js";
 import { ClearPromiseArgs, SetPromiseArgs } from "../promises/chat-tools.js";
+import { CreditMemoArgs, type CreditMemoArgsT } from "../returns/chat-credit-memo.js";
 
 const log = createLogger({ module: "ai-agent.tools" });
 
@@ -1237,6 +1238,23 @@ function promiseChatTool<S extends z.ZodTypeAny>(name: string, description: stri
 const setPromiseTool = promiseChatTool("set_promise", "Record a customer's promise to pay by a date.", SetPromiseArgs);
 const clearPromiseTool = promiseChatTool("clear_promise", "Clear a customer's promise to pay.", ClearPromiseArgs);
 
+// Feldart AI (hub) ops: discount / damage credit memo by chat
+// (modules/returns/chat-credit-memo.ts — same RMA → approve → issue flow).
+const createCreditMemoTool: Tool<CreditMemoArgsT> = {
+  name: "create_credit_memo",
+  description: "Create a discount (CR) or damage (DC) credit memo in QuickBooks, optionally emailing it.",
+  argsSchema: CreditMemoArgs,
+  execute: async (args, ctx) => {
+    try {
+      const { executeChatCreditMemo } = await import("../returns/chat-credit-memo.js");
+      return await executeChatCreditMemo(args, { userId: ctx.userId });
+    } catch (err) {
+      log.error({ err, proposalId: ctx.proposalId }, "create_credit_memo failed");
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  },
+};
+
 const DismissEmailReviewArgs = z
   .object({
     invoiceId: z.string().max(64),
@@ -1537,6 +1555,7 @@ const TOOLS: Record<string, Tool> = {
   set_hold_rule: setHoldRuleTool as Tool,
   set_promise: setPromiseTool as Tool,
   clear_promise: clearPromiseTool as Tool,
+  create_credit_memo: createCreditMemoTool as Tool,
   dismiss_email_review: dismissEmailReviewTool as Tool,
   update_customer_emails: updateCustomerEmailsTool as Tool,
   rma_set_warehouse_number: rmaSetWarehouseNumberTool as Tool,

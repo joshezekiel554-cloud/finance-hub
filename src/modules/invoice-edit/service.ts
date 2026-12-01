@@ -78,7 +78,7 @@ export type LoadedEdit =
     };
 
 /** Resolve one added line's QBO item: an explicit qbItemId, else the single ACTIVE item with that SKU. */
-async function resolveItem(qb: QboClient, sku: string, qbItemId?: string): Promise<ResolvedItem | string> {
+export async function resolveItem(qb: QboClient, sku: string, qbItemId?: string): Promise<ResolvedItem | string> {
   if (qbItemId) {
     const item = await qb.getItemById(qbItemId);
     if (!item) return `QuickBooks item ${qbItemId} doesn't exist.`;
