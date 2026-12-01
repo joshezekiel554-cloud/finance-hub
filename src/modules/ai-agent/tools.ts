@@ -46,6 +46,7 @@ import {
 } from "../../integrations/inbox/client.js";
 import { createLogger } from "../../lib/logger.js";
 import { env } from "../../lib/env.js";
+import { EditInvoiceArgs, type EditInvoiceArgsT } from "../invoice-edit/service.js";
 
 const log = createLogger({ module: "ai-agent.tools" });
 
@@ -1172,6 +1173,24 @@ const sendInvoiceQboTool: Tool<SendInvoiceQboArgsT> = {
   },
 };
 
+// Feldart AI (hub) ops: edit a QuickBooks invoice (lines, dates/terms, memo,
+// tracking/ship, custom fields, billing email) — finance admins only, never a
+// void, never on paid/part-paid invoices. See modules/invoice-edit.
+const editInvoiceQboTool: Tool<EditInvoiceArgsT> = {
+  name: "edit_invoice_qbo",
+  description: "Edit one QuickBooks invoice (lines, dates/terms, memo, shipping, custom fields, billing email).",
+  argsSchema: EditInvoiceArgs,
+  execute: async (args, ctx) => {
+    try {
+      const { applyInvoiceEdit } = await import("../invoice-edit/service.js");
+      return await applyInvoiceEdit(args, { userId: ctx.userId, proposalId: ctx.proposalId });
+    } catch (err) {
+      log.error({ err, proposalId: ctx.proposalId }, "edit_invoice_qbo failed");
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  },
+};
+
 const DismissEmailReviewArgs = z
   .object({
     invoiceId: z.string().max(64),
@@ -1465,6 +1484,7 @@ const TOOLS: Record<string, Tool> = {
   dispute_transition: disputeTransitionTool as Tool,
   save_rma_tracking: saveRmaTrackingTool as Tool,
   send_invoice_qbo: sendInvoiceQboTool as Tool,
+  edit_invoice_qbo: editInvoiceQboTool as Tool,
   dismiss_email_review: dismissEmailReviewTool as Tool,
   update_customer_emails: updateCustomerEmailsTool as Tool,
   rma_set_warehouse_number: rmaSetWarehouseNumberTool as Tool,
