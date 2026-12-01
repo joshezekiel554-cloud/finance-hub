@@ -68,10 +68,40 @@ const TITLES: Record<string, string> = {
   set_hold_rule: "Set customer hold rule",
   set_promise: "Record promise to pay",
   clear_promise: "Clear promise to pay",
+  create_credit_memo: "Create credit memo",
 };
 
 /** Tools only a finance admin (ADMIN_EMAILS — Josh, Shaya) may propose. */
-export const ADMIN_ONLY_TOOLS = new Set(["edit_invoice_qbo", "set_hold_rule", "set_promise", "clear_promise"]);
+export const ADMIN_ONLY_TOOLS = new Set(["edit_invoice_qbo", "set_hold_rule", "set_promise", "clear_promise", "create_credit_memo"]);
+
+const CREDIT_MEMO_SCHEMA = {
+  type: "object",
+  properties: {
+    customerId: { type: "string", description: "Finance customer id from find_customer." },
+    type: { type: "string", enum: ["discount", "damage"], description: "discount = a discount given on items (CR#####); damage = damaged items (DC#####)." },
+    lines: {
+      type: "array",
+      description: "One line per product credited. unitPrice = the CREDIT per unit (e.g. 10% off a $27 item = 2.70), qty = units it applies to. Use invoice_lines / find_invoice to get the products and prices.",
+      items: {
+        type: "object",
+        properties: {
+          sku: { type: "string" },
+          qbItemId: { type: "string", description: "Only if the SKU matches several QuickBooks items." },
+          qty: { type: "number" },
+          unitPrice: { type: "number", description: "Credit per unit (> 0)." },
+          invoiceDocNumber: { type: "string", description: "The invoice it relates to, if known." },
+          description: { type: "string" },
+        },
+        required: ["sku", "qty", "unitPrice"],
+        additionalProperties: false,
+      },
+    },
+    reason: { type: "string", description: "Why (kept on the RMA), e.g. \"10% off Chanukah tables agreed by Josh\"." },
+    emailCustomer: { type: "boolean", description: "true = QuickBooks emails the credit memo to their invoice addresses. Default false." },
+  },
+  required: ["customerId", "type", "lines", "reason"],
+  additionalProperties: false,
+};
 
 const SET_PROMISE_SCHEMA = {
   type: "object",
@@ -619,6 +649,18 @@ export async function buildPreview(tool: string, args: Record<string, unknown>):
       }
       break;
     }
+    case "create_credit_memo": {
+      const { previewChatCreditMemo } = await import("../returns/chat-credit-memo.js");
+      try {
+        rows.length = 0;
+        rows.push(...(await previewChatCreditMemo(args)));
+      } catch (err) {
+        const issue = (err as { issues?: Array<{ path: Array<string | number>; message: string }> }).issues?.[0];
+        if (issue) throw new ToolInputError(`${issue.path.join(".") || "input"}: ${issue.message}`);
+        throw new ToolInputError(err instanceof Error ? err.message : String(err));
+      }
+      break;
+    }
     case "set_promise":
     case "clear_promise": {
       const { previewPromiseChatTool } = await import("../promises/chat-tools.js");
@@ -769,6 +811,11 @@ export const OPS_FINANCE_WRITES: ToolDef[] = [
     "set_promise",
     "Propose recording a customer's promise to pay by a date (e.g. from an email or call: \"she'll pay Friday\"). This pauses chase emails to them and the customer emails on their held orders until that day (the orders stay held), and notes it on their timeline. Work out the calendar date from what they said (\"Friday\" = the coming Friday, counted from today's date) and say the weekday with the date when you tell the user (e.g. \"Fri 5 Dec\"), so a wrong day is easy to spot; today up to 60 days ahead. Quote their words in note. Finance admins only.",
     SET_PROMISE_SCHEMA,
+  ),
+  hubWriteTool(
+    "create_credit_memo",
+    "Propose a discount (CR#####) or damage (DC#####) credit memo for a customer — the same flow as the Returns page (RMA → approve → credit memo in QuickBooks), optionally emailed to their invoice addresses. Work out each line's credit per unit from the invoice (invoice_lines / find_invoice) and show the user your sums. Credits post to the products like a damage credit. Finance admins only; over $25,000 must be done on the Returns page.",
+    CREDIT_MEMO_SCHEMA,
   ),
   hubWriteTool("clear_promise", "Propose clearing a customer's promise to pay (e.g. they broke it) — chasing resumes. Finance admins only.", CLEAR_PROMISE_SCHEMA),
   hubWriteTool(
