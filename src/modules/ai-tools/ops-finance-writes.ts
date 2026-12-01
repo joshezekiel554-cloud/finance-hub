@@ -715,12 +715,12 @@ export const OPS_FINANCE_WRITES: ToolDef[] = [
   ),
   hubWriteTool(
     "hold_order",
-    "Propose putting one Shopify order on hold (Hold Orders): by default the warehouse gets the ⚠ HOLD alert; optionally also email the customer and start the chase. Use hold_board to see what's held / at risk first.",
+    "Propose putting one Shopify order on hold (Hold Orders): by default the warehouse gets the ⚠ HOLD alert; optionally also email the customer and start the chase. If the user says the warehouse already knows / was told / just record it, set emailWarehouse=false; if it's unclear whether to email the warehouse, ASK before proposing. Use hold_board to see what's held / at risk first.",
     HOLD_ORDER_SCHEMA,
   ),
   hubWriteTool(
     "release_order",
-    "Propose releasing a held order: by default the warehouse is told it's good to send (and the inbox HOLD thread closes). If the customer paid in a way QuickBooks doesn't show yet (cheque, Stripe, bank), pass paidOutsideQbo with how.",
+    "Propose releasing a held order: by default the warehouse is told it's good to send (and the inbox HOLD thread closes). If the user says the warehouse already knows / just record it, set emailWarehouse=false; if it's unclear whether to email the warehouse, ASK before proposing. If the customer paid in a way QuickBooks doesn't show yet (cheque, Stripe, bank), pass paidOutsideQbo with how.",
     RELEASE_ORDER_SCHEMA,
   ),
   hubWriteTool(

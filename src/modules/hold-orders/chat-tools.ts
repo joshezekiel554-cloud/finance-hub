@@ -73,8 +73,15 @@ async function orderByNumber(n: string) {
     .from(orders)
     .leftJoin(customers, eq(customers.id, orders.customerId))
     .where(eq(orders.orderNumber, n))
-    .limit(1);
+    .limit(2);
   return o ?? null;
+}
+
+/** Refuses an ambiguous number (finance syncs one store today, but be safe). */
+async function orderByNumberStrict(n: string) {
+  const rows = await db.select({ id: orders.id }).from(orders).where(eq(orders.orderNumber, n)).limit(2);
+  if (rows.length > 1) throw new Error(`Order number ${n} matches more than one order — say which store / customer.`);
+  return orderByNumber(n);
 }
 
 const STATE_LABEL: Record<string, string> = { none: "not held", on_hold: "ON HOLD", released: "released", cancelled: "cancelled" };
@@ -109,7 +116,7 @@ export async function previewHoldChatTool(tool: string, raw: Record<string, unkn
   }
 
   const n = (raw.orderNumber ? String(raw.orderNumber) : "").replace(/^#/, "");
-  const o = await orderByNumber(n);
+  const o = await orderByNumberStrict(n);
   if (!o) throw new Error(`No order ${n} in finance — check the number (finance syncs Shopify orders every 15 min).`);
   push("Order", `${o.orderNumber} — ${o.customer ?? "?"} — $${o.total ?? "?"}`);
   push("Now", `${STATE_LABEL[o.holdState ?? "none"] ?? o.holdState}${o.holdReason ? ` (${o.holdReason.replace(/_/g, " ")})` : ""}`);
@@ -130,6 +137,10 @@ export async function previewHoldChatTool(tool: string, raw: Record<string, unkn
   } else if (tool === "pause_hold_chase") {
     const a = PauseChaseArgs.parse(raw);
     if (o.holdState !== "on_hold") throw new Error(`Order ${o.orderNumber} isn't on hold — nothing to pause.`);
+    if (a.until) {
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+      if (a.until <= today) throw new Error(`Pause date ${a.until} isn't in the future — give a date after today (${today}), or null to resume.`);
+    }
     push("Change", a.until ? `Pause the customer chase emails until ${a.until} (the order stays held)` : "Resume the customer chase emails");
     push("Note", a.note);
   }
