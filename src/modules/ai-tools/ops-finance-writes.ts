@@ -117,7 +117,7 @@ const EDIT_INVOICE_SCHEMA = {
       items: { type: "object", properties: { name: { type: "string" }, value: { type: "string" } }, required: ["name", "value"], additionalProperties: false },
     },
     billEmail: { type: "string", "x-feldart-typed": true, description: "Invoice email To — must be an address the person typed in this chat." },
-    billEmailCc: { type: "string", "x-feldart-typed": true, description: "Invoice email Cc (comma-separated) — addresses the person typed in this chat." },
+    billEmailCc: { type: "array", items: { type: "string" }, "x-feldart-typed": true, description: "Invoice email Cc addresses (the full new list; [] clears it) — each must be one the person typed in this chat." },
     resendAfterEdit: { type: "boolean", description: "true = re-send the updated invoice to the customer after saving." },
   },
   required: ["invoiceId"],

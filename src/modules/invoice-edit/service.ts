@@ -56,7 +56,8 @@ export const EditInvoiceArgs = z
     shipVia: z.string().max(100).optional(),
     customFields: z.array(z.object({ name: z.string().min(1).max(60), value: z.string().max(200) })).max(5).optional(),
     billEmail: EMAIL.optional(),
-    billEmailCc: z.string().trim().max(1000).optional(),
+    // Array so the hub's typed-guard checks each address on its own; [] clears Cc.
+    billEmailCc: z.array(EMAIL).max(10).optional(),
     resendAfterEdit: z.boolean().optional(),
   })
   .strict();
@@ -111,7 +112,7 @@ export async function loadInvoiceEditPlan(args: EditInvoiceArgsT, qb: QboClient 
     shipVia: args.shipVia,
     customFields: args.customFields,
     billEmail: args.billEmail,
-    billEmailCc: args.billEmailCc,
+    billEmailCc: args.billEmailCc?.join(", "),
   };
   if (args.terms) {
     const terms = (await qb.getTerms()).filter((t) => t.Active !== false);
