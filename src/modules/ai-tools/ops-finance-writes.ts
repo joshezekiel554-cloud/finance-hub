@@ -66,10 +66,29 @@ const TITLES: Record<string, string> = {
   release_order: "Release held order",
   pause_hold_chase: "Pause / resume hold chase emails",
   set_hold_rule: "Set customer hold rule",
+  set_promise: "Record promise to pay",
+  clear_promise: "Clear promise to pay",
 };
 
 /** Tools only a finance admin (ADMIN_EMAILS — Josh, Shaya) may propose. */
-export const ADMIN_ONLY_TOOLS = new Set(["edit_invoice_qbo", "set_hold_rule"]);
+export const ADMIN_ONLY_TOOLS = new Set(["edit_invoice_qbo", "set_hold_rule", "set_promise", "clear_promise"]);
+
+const SET_PROMISE_SCHEMA = {
+  type: "object",
+  properties: {
+    customerId: { type: "string", description: "Finance customer id from find_customer." },
+    date: { type: "string", description: "The day they promised to pay by, YYYY-MM-DD (today up to 60 days ahead)." },
+    note: { type: "string", description: "What they said, e.g. \"cheque in the post Friday\" (≤300 chars)." },
+  },
+  required: ["customerId", "date"],
+  additionalProperties: false,
+};
+const CLEAR_PROMISE_SCHEMA = {
+  type: "object",
+  properties: { customerId: { type: "string", description: "Finance customer id from find_customer." } },
+  required: ["customerId"],
+  additionalProperties: false,
+};
 
 /** Hold Orders chat tools: previews live in modules/hold-orders/chat-tools.ts. */
 const HOLD_CHAT_TOOLS = new Set(["hold_order", "release_order", "pause_hold_chase", "set_hold_rule"]);
@@ -600,6 +619,19 @@ export async function buildPreview(tool: string, args: Record<string, unknown>):
       }
       break;
     }
+    case "set_promise":
+    case "clear_promise": {
+      const { previewPromiseChatTool } = await import("../promises/chat-tools.js");
+      try {
+        rows.length = 0;
+        rows.push(...(await previewPromiseChatTool(tool, args)));
+      } catch (err) {
+        const issue = (err as { issues?: Array<{ path: Array<string | number>; message: string }> }).issues?.[0];
+        if (issue) throw new ToolInputError(`${issue.path.join(".") || "input"}: ${issue.message}`);
+        throw new ToolInputError(err instanceof Error ? err.message : String(err));
+      }
+      break;
+    }
     case "edit_invoice_qbo": {
       const { EditInvoiceArgs, previewInvoiceEdit } = await import("../invoice-edit/service.js");
       const parsedEdit = EditInvoiceArgs.safeParse(args);
@@ -733,6 +765,12 @@ export const OPS_FINANCE_WRITES: ToolDef[] = [
     "Propose setting a customer's automatic hold rule in Hold Orders: strict / standard (15 days overdue) / relaxed (30) / never / custom days overdue. The card shows the customer's terms, the hold day and which orders it would hold today. Finance admins only.",
     SET_HOLD_RULE_SCHEMA,
   ),
+  hubWriteTool(
+    "set_promise",
+    "Propose recording a customer's promise to pay by a date (e.g. from an email or call: \"she'll pay Friday\"). This pauses chase emails to them and the customer emails on their held orders until that day (the orders stay held), and notes it on their timeline. Work out the calendar date from what they said (\"Friday\" = the coming Friday, counted from today's date) and say the weekday with the date when you tell the user (e.g. \"Fri 5 Dec\"), so a wrong day is easy to spot; today up to 60 days ahead. Quote their words in note. Finance admins only.",
+    SET_PROMISE_SCHEMA,
+  ),
+  hubWriteTool("clear_promise", "Propose clearing a customer's promise to pay (e.g. they broke it) — chasing resumes. Finance admins only.", CLEAR_PROMISE_SCHEMA),
   hubWriteTool(
     "dismiss_email_review",
     "Propose hiding an invoice from finance's Email review lists (bounced / never emailed) when it doesn't need sending — e.g. the customer got it another way or no invoice email is needed.",

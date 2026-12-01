@@ -48,6 +48,7 @@ import { createLogger } from "../../lib/logger.js";
 import { env } from "../../lib/env.js";
 import { EditInvoiceArgs, type EditInvoiceArgsT } from "../invoice-edit/service.js";
 import { HoldOrderArgs, PauseChaseArgs, ReleaseOrderArgs, SetHoldRuleArgs } from "../hold-orders/chat-tools.js";
+import { ClearPromiseArgs, SetPromiseArgs } from "../promises/chat-tools.js";
 
 const log = createLogger({ module: "ai-agent.tools" });
 
@@ -1216,6 +1217,26 @@ const releaseOrderTool = holdChatTool("release_order", "Release a held order.", 
 const pauseHoldChaseTool = holdChatTool("pause_hold_chase", "Pause/resume a held order's customer chase emails.", PauseChaseArgs);
 const setHoldRuleTool = holdChatTool("set_hold_rule", "Set a customer's automatic hold rule.", SetHoldRuleArgs);
 
+// Feldart AI (hub) ops: promise to pay by chat (modules/promises/chat-tools.ts).
+function promiseChatTool<S extends z.ZodTypeAny>(name: string, description: string, schema: S): Tool<z.infer<S>> {
+  return {
+    name,
+    description,
+    argsSchema: schema as unknown as z.ZodType<z.infer<S>, z.ZodTypeDef, unknown>,
+    execute: async (args, ctx) => {
+      try {
+        const { executePromiseChatTool } = await import("../promises/chat-tools.js");
+        return await executePromiseChatTool(name, args, { userId: ctx.userId });
+      } catch (err) {
+        log.error({ err, proposalId: ctx.proposalId, tool: name }, "promise chat tool failed");
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  };
+}
+const setPromiseTool = promiseChatTool("set_promise", "Record a customer's promise to pay by a date.", SetPromiseArgs);
+const clearPromiseTool = promiseChatTool("clear_promise", "Clear a customer's promise to pay.", ClearPromiseArgs);
+
 const DismissEmailReviewArgs = z
   .object({
     invoiceId: z.string().max(64),
@@ -1514,6 +1535,8 @@ const TOOLS: Record<string, Tool> = {
   release_order: releaseOrderTool as Tool,
   pause_hold_chase: pauseHoldChaseTool as Tool,
   set_hold_rule: setHoldRuleTool as Tool,
+  set_promise: setPromiseTool as Tool,
+  clear_promise: clearPromiseTool as Tool,
   dismiss_email_review: dismissEmailReviewTool as Tool,
   update_customer_emails: updateCustomerEmailsTool as Tool,
   rma_set_warehouse_number: rmaSetWarehouseNumberTool as Tool,
