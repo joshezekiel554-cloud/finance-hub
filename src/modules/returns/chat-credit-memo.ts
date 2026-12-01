@@ -70,6 +70,52 @@ async function invoiceRecipients(c: NonNullable<Awaited<ReturnType<typeof custom
   });
 }
 
+type LineCheck = { invoicedUnit: number | null; currentPrice: number | null; taxedInvoice: boolean };
+
+/**
+ * Typo guard (review): per line, what was invoiced per unit (when the line
+ * names its invoice) or the item's current price, and whether that invoice
+ * was taxed. Throws when a credit per unit exceeds what was invoiced.
+ */
+async function checkLines(
+  a: CreditMemoArgsT,
+  items: Array<{ itemId: string; name: string }>,
+  qb: QboClient,
+): Promise<LineCheck[]> {
+  const { invoices } = await import("../../db/schema/invoices.js");
+  const cache = new Map<string, Awaited<ReturnType<QboClient["getInvoiceById"]>>>();
+  const out: LineCheck[] = [];
+  for (const [i, l] of a.lines.entries()) {
+    const item = items[i]!;
+    let invoicedUnit: number | null = null;
+    let taxedInvoice = false;
+    let currentPrice: number | null = null;
+    if (l.invoiceDocNumber) {
+      const doc = l.invoiceDocNumber.replace(/^#/, "");
+      if (!cache.has(doc)) {
+        const [row] = await db.select({ qbId: invoices.qbInvoiceId, customerId: invoices.customerId }).from(invoices).where(eq(invoices.docNumber, doc)).limit(1);
+        if (!row) throw new Error(`Invoice ${doc} isn't in finance — check the number.`);
+        if (row.customerId !== a.customerId) throw new Error(`Invoice ${doc} belongs to a different customer.`);
+        cache.set(doc, await qb.getInvoiceById(row.qbId));
+      }
+      const inv = cache.get(doc);
+      if (!inv) throw new Error(`QuickBooks no longer has invoice ${doc}.`);
+      taxedInvoice = Number(inv.TxnTaxDetail?.TotalTax ?? 0) > 0;
+      const line = (inv.Line ?? []).find((x) => x.SalesItemLineDetail?.ItemRef?.value === item.itemId);
+      if (!line) throw new Error(`${item.name} (${l.sku}) isn't on invoice ${doc}.`);
+      invoicedUnit = Number(line.SalesItemLineDetail?.UnitPrice ?? line.Amount ?? 0);
+      if (l.unitPrice > invoicedUnit + 0.005) {
+        throw new Error(`Line ${i + 1}: a credit of ${money(l.unitPrice)} per unit is more than the ${money(invoicedUnit)} invoiced per unit on ${doc} — check the amount.`);
+      }
+    } else {
+      const it = await qb.getItemById(item.itemId);
+      currentPrice = it?.UnitPrice != null ? Number(it.UnitPrice) : null;
+    }
+    out.push({ invoicedUnit, currentPrice, taxedInvoice });
+  }
+  return out;
+}
+
 /** Resolve every line's QBO item (single active item per SKU, else qbItemId). */
 async function resolveLines(a: CreditMemoArgsT, qb: QboClient) {
   const out: Array<{ itemId: string; name: string }> = [];
@@ -86,7 +132,9 @@ export async function previewChatCreditMemo(raw: Record<string, unknown>): Promi
   const c = await customerFor(a.customerId);
   if (!c) throw new Error(`customerId "${a.customerId}" does not exist — look it up with find_customer.`);
   if (!c.qbCustomerId) throw new Error(`${c.displayName} isn't linked to QuickBooks, so a credit memo can't be made.`);
-  const items = await resolveLines(a, new QboClient());
+  const qb = new QboClient();
+  const items = await resolveLines(a, qb);
+  const checks = await checkLines(a, items, qb);
   const total = round2(a.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0));
   if (total > CHAT_CM_MAX) throw new Error(`That's a ${money(total)} credit — over the ${money(CHAT_CM_MAX)} chat limit. Do it on the Returns page.`);
   const rows: PreviewRow[] = [
@@ -94,11 +142,24 @@ export async function previewChatCreditMemo(raw: Record<string, unknown>): Promi
     { field: "Type", value: a.type === "discount" ? "Discount credit memo (numbered CR#####)" : "Damage credit memo (numbered DC#####)" },
   ];
   a.lines.forEach((l, i) => {
+    const ck = checks[i]!;
+    const basis =
+      ck.invoicedUnit !== null
+        ? ` (of ${money(ck.invoicedUnit)} invoiced per unit on ${l.invoiceDocNumber})`
+        : ck.currentPrice !== null
+          ? ` (current price ${money(ck.currentPrice)})`
+          : "";
     rows.push({
       field: `Line ${i + 1}`,
-      value: `${items[i]!.name} (${l.sku}) — ${l.qty} × ${money(l.unitPrice)} = ${money(round2(l.qty * l.unitPrice))}${l.invoiceDocNumber ? ` · invoice ${l.invoiceDocNumber}` : ""}`,
+      value: `${items[i]!.name} (${l.sku}) — ${l.qty} × ${money(l.unitPrice)}${basis} = ${money(round2(l.qty * l.unitPrice))}`,
     });
+    if (ck.invoicedUnit === null && ck.currentPrice !== null && l.unitPrice > ck.currentPrice + 0.005) {
+      rows.push({ field: "⚠ Check", value: `Line ${i + 1}: ${money(l.unitPrice)} credit per unit is MORE than the item's current price ${money(ck.currentPrice)} — is that a typo?` });
+    }
   });
+  if (checks.some((c) => c.taxedInvoice)) {
+    rows.push({ field: "⚠ Tax", value: "The original invoice was taxed — this credit excludes tax. Do it on the Returns page if the tax should be credited too." });
+  }
   rows.push({ field: "Credit total", value: `${money(total)} (before any tax)` });
   rows.push({ field: "Memo on credit", value: defaultCustomerMemo(a.type) });
   rows.push({ field: "Reason (internal)", value: a.reason });
@@ -122,6 +183,8 @@ export async function executeChatCreditMemo(
   if (!c?.qbCustomerId) return { ok: false, error: "customer missing or not linked to QuickBooks" };
   const qb = new QboClient();
   const items = await resolveLines(a, qb);
+  // Same guard as the card, re-run at execution (a typo can't slip through).
+  await checkLines(a, items, qb);
 
   const rma = await createRma({
     customerId: c.id,
