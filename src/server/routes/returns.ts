@@ -42,7 +42,7 @@ import { getSourceInvoiceTaxStatus } from "../../modules/returns/source-invoice-
 import { classifyOperatorFeeLine } from "../../modules/returns/credit-memo-builder.js";
 import { loadAppSettings } from "../../modules/statements/settings.js";
 import {
-  assertDiscountItemConfigured,
+  discountItemFor,
   isCreditMemoConfigError,
   creditMemoDocNumber,
   pointLinesAtDiscountItem,
@@ -719,14 +719,7 @@ const returnsRoute: FastifyPluginAsync = async (app) => {
         (line, i) => feeKinds[i] === null && line.taxable,
       );
 
-      if (rma.returnType === "discount") {
-        try {
-          assertDiscountItemConfigured(settings.rma_discount_item_id);
-        } catch (err) {
-          reply.code(409);
-          return { error: err instanceof Error ? err.message : "discount item not configured" };
-        }
-      }
+      const discountItemId = discountItemFor(rma.returnType, settings.rma_discount_item_id);
 
       const builtLines: CreditMemoLine[] = body.lines.map((line, i) => {
         const qty = parseFloat(line.quantity);
@@ -751,11 +744,11 @@ const returnsRoute: FastifyPluginAsync = async (app) => {
       // matching numbering. damage = rmaNumber as-is (DC#####); seasonal
       // / non_seasonal = `${rmaNumber}CR`. QBO's "Custom transaction
       // numbers" must be ON.
-      // Discount CMs: goods lines post to the Discount item (fees keep theirs).
-      const qboLines: CreditMemoLine[] =
-        rma.returnType === "discount"
-          ? pointLinesAtDiscountItem(builtLines, settings.rma_discount_item_id, (i) => feeKinds[i] !== null)
-          : builtLines;
+      // Discount CMs credit the product items like damage, unless a Discount
+      // item is set in Settings — then goods lines post there (fees keep theirs).
+      const qboLines: CreditMemoLine[] = discountItemId
+        ? pointLinesAtDiscountItem(builtLines, discountItemId, (i) => feeKinds[i] !== null)
+        : builtLines;
       const docNumber = creditMemoDocNumber(rma.returnType, rma.rmaNumber);
 
       // Compose CustomerMemo: base memo plus optional damages note.

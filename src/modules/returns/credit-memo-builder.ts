@@ -2,9 +2,9 @@ import type { Rma, RmaItem } from "../../db/schema/returns.js";
 import { QboClient } from "../../integrations/qb/client.js";
 import { loadAppSettings } from "../statements/settings.js";
 import {
-  assertDiscountItemConfigured,
   creditMemoDocNumber,
   defaultCustomerMemo,
+  discountItemFor,
   pointLinesAtDiscountItem,
 } from "./credit-memo-kind.js";
 
@@ -210,12 +210,9 @@ export async function buildAndPushCreditMemo(
   // Cheap (single SELECT) — and saves needing to thread settings
   // through every caller.
   const settings = await loadAppSettings();
-  // Discount CMs post goods lines to the configured Discount item.
-  let discountItemId: string | null = null;
-  if (input.rma.returnType === "discount") {
-    assertDiscountItemConfigured(settings.rma_discount_item_id);
-    discountItemId = settings.rma_discount_item_id;
-  }
+  // Discount CMs credit the product items like damage unless a Discount item
+  // is set in Settings — then goods lines post to it.
+  const discountItemId = discountItemFor(input.rma.returnType, settings.rma_discount_item_id);
 
   const lines: Array<{
     DetailType: "SalesItemLineDetail";

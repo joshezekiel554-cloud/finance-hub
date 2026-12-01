@@ -38,6 +38,24 @@ export function defaultCustomerMemo(returnType: RmaReturnType): string {
 }
 
 /**
+ * The QBO item a credit memo's goods lines should be re-pointed at, or null
+ * to credit the original product items (like damage).
+ *
+ * Operator decision 2026-12-01: discount credits work "like damage for now"
+ * — when rma_discount_item_id is EMPTY they credit the product items. Setting
+ * the item later in Settings → Returns switches discounts to post to that
+ * item (their own figure in QBO) with no code change.
+ */
+export function discountItemFor(
+  returnType: RmaReturnType,
+  configuredItemId: string | null | undefined,
+): string | null {
+  if (returnType !== "discount") return null;
+  const id = (configuredItemId ?? "").trim();
+  return id === "" ? null : id;
+}
+
+/**
  * True for the "a required QBO item isn't configured" guards (Discount item,
  * shipping/restocking fee items). These fire before anything is sent to QBO,
  * so routes report them as a readable 409 instead of a 500.

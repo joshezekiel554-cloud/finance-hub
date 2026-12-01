@@ -1928,12 +1928,11 @@ function ReturnsSection() {
             Discount credit QBO Item ID
           </label>
           <p className="mt-0.5 text-xs text-muted">
-            QBO Item id that discount credit memos (CR#####) post their lines
-            to, so discounts show as their own figure in QBO instead of
-            reducing product sales. Create a service item in QBO (e.g.
-            "Discount Given", pointed at the account your accountant wants),
-            then paste its numeric Item.Id here. Leave empty and discount
-            credits will refuse to send.
+            Optional. Leave EMPTY and discount credit memos (CR#####) credit
+            the product items, just like damage. Set it to a QBO service item
+            id (e.g. "Discount Given", pointed at the account your accountant
+            wants) and discount lines post to that item instead, so discounts
+            show as their own figure in QBO and no stock is credited back.
           </p>
           <Input
             id="rma-discount-item-id"

@@ -3,6 +3,7 @@ import {
   assertDiscountItemConfigured,
   creditMemoDocNumber,
   defaultCustomerMemo,
+  discountItemFor,
   isCreditMemoConfigError,
   pointLinesAtDiscountItem,
   unitPriceForTotal,
@@ -76,6 +77,15 @@ describe("discount credit memo (CR#####)", () => {
     ).toBe(true);
     expect(isCreditMemoConfigError(new Error("QBO 500"))).toBe(false);
     expect(isCreditMemoConfigError("nope")).toBe(false);
+  });
+
+  it("discount item is optional: empty = credit product items like damage; set = re-point", () => {
+    expect(discountItemFor("discount", "")).toBeNull();
+    expect(discountItemFor("discount", "   ")).toBeNull();
+    expect(discountItemFor("discount", null)).toBeNull();
+    expect(discountItemFor("discount", "9001")).toBe("9001");
+    expect(discountItemFor("damage", "9001")).toBeNull();
+    expect(discountItemFor("seasonal", "9001")).toBeNull();
   });
 
   it("refuses to send with no Discount item configured", () => {
