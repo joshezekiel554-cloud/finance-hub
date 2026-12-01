@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { briefWindowStart } from "./money-brief.js";
+import { briefWindowStart, newYorkMidnight } from "./money-brief.js";
+
+describe("New York midnight", () => {
+  it("EST (winter) → 05:00Z, EDT (summer) → 04:00Z", () => {
+    expect(newYorkMidnight("2026-12-01").toISOString()).toBe("2026-12-01T05:00:00.000Z");
+    expect(newYorkMidnight("2026-07-01").toISOString()).toBe("2026-07-01T04:00:00.000Z");
+  });
+});
 
 describe("money brief window", () => {
   it("normal weekday → yesterday (New York date)", () => {

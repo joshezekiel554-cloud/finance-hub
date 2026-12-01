@@ -3,7 +3,7 @@
 // needs me?" — payments in, newly overdue invoices, orders held / released,
 // promises due today, and finance's open decision signals. Read-only.
 
-import { and, desc, eq, gte, gt, isNotNull, lte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, gt, isNotNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db/index.js";
 import { payments } from "../../db/schema/payments.js";
@@ -11,6 +11,7 @@ import { invoices } from "../../db/schema/invoices.js";
 import { customers } from "../../db/schema/customers.js";
 import { orders } from "../../db/schema/catalog.js";
 import { ToolInputError, type ToolDef } from "./finance-tools.js";
+import { isFinanceAdmin } from "./ops-finance-writes.js";
 
 const TZ = "America/New_York";
 
@@ -34,6 +35,15 @@ export function briefWindowStart(now: Date): string {
 
 const money = (n: number) => Math.round(n * 100) / 100;
 
+/** The UTC instant of 00:00 New York on a YYYY-MM-DD date (EST or EDT). PURE. */
+export function newYorkMidnight(ymd: string): Date {
+  const noonUtc = new Date(`${ymd}T12:00:00Z`);
+  // New York's offset that day: format noon UTC in NY and read the hour.
+  const nyHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(noonUtc));
+  const offsetHours = 12 - nyHour; // 5 in EST, 4 in EDT
+  return new Date(`${ymd}T${String(offsetHours).padStart(2, "0")}:00:00Z`);
+}
+
 export const MONEY_BRIEF_TOOL: ToolDef = {
   name: "money_brief",
   ops: true,
@@ -47,18 +57,23 @@ export const MONEY_BRIEF_TOOL: ToolDef = {
   async run(input, ctx) {
     const p = z.object({ since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).safeParse(input ?? {});
     if (!p.success) throw new ToolInputError("since must be YYYY-MM-DD");
+    // Everyone's payments + overdue: the same audience as the Home money
+    // panel — finance admins only (review).
+    if (!isFinanceAdmin(ctx.actorEmail)) throw new ToolInputError("The money brief is for finance admins (Josh and Shaya).");
     const now = ctx.now ?? new Date();
     const since = p.data.since ?? briefWindowStart(now);
     const today = ymdIn(now);
     const sinceDate = new Date(`${since}T00:00:00Z`);
-    const sinceInstant = new Date(`${since}T05:00:00Z`); // ≈ midnight New York
+    const sinceInstant = newYorkMidnight(since);
 
     const [paid, newlyOverdue, held, released, promisesToday] = await Promise.all([
       db
         .select({ customer: customers.displayName, total: payments.total, date: payments.txnDate, method: payments.paymentMethod })
         .from(payments)
         .innerJoin(customers, eq(customers.id, payments.customerId))
-        .where(gte(payments.txnDate, sinceDate))
+        // Dated in the window OR entered in QuickBooks since then (a cheque
+        // recorded today but dated last week still counts).
+        .where(or(gte(payments.txnDate, sinceDate), gte(payments.createdAt, sinceInstant)))
         .orderBy(desc(payments.total))
         .limit(100),
       db
