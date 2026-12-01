@@ -62,10 +62,73 @@ const TITLES: Record<string, string> = {
   receipt_confirm: "Confirm warehouse receipt → RMA",
   receipt_dismiss: "Dismiss warehouse receipt",
   edit_invoice_qbo: "Edit invoice in QuickBooks",
+  hold_order: "Put order on hold",
+  release_order: "Release held order",
+  pause_hold_chase: "Pause / resume hold chase emails",
+  set_hold_rule: "Set customer hold rule",
 };
 
 /** Tools only a finance admin (ADMIN_EMAILS — Josh, Shaya) may propose. */
-export const ADMIN_ONLY_TOOLS = new Set(["edit_invoice_qbo"]);
+export const ADMIN_ONLY_TOOLS = new Set(["edit_invoice_qbo", "set_hold_rule"]);
+
+/** Hold Orders chat tools: previews live in modules/hold-orders/chat-tools.ts. */
+const HOLD_CHAT_TOOLS = new Set(["hold_order", "release_order", "pause_hold_chase", "set_hold_rule"]);
+
+const ORDER_NUMBER_PROP = { type: "string", description: "Shopify order number, e.g. 110883." };
+const HOLD_ORDER_SCHEMA = {
+  type: "object",
+  properties: {
+    orderNumber: ORDER_NUMBER_PROP,
+    reason: { type: "string", enum: ["manual", "overdue_non_communicating"], description: "manual (default) or overdue_non_communicating (owes money and isn't replying)." },
+    note: { type: "string", description: "Why — kept on the hold and shown in Hold Orders." },
+    emailWarehouse: { type: "boolean", description: "true (default) = send the ⚠ HOLD alert to the warehouse; false = record only." },
+    startCustomerChase: { type: "boolean", description: "true = also email the customer the hold notice and start the chase ladder. Default false." },
+  },
+  required: ["orderNumber"],
+  additionalProperties: false,
+};
+const RELEASE_ORDER_SCHEMA = {
+  type: "object",
+  properties: {
+    orderNumber: ORDER_NUMBER_PROP,
+    emailWarehouse: { type: "boolean", description: "true (default) = tell the warehouse it's good to send; false = record only." },
+    note: { type: "string" },
+    paidOutsideQbo: {
+      type: "object",
+      description: "When the customer paid in a way QuickBooks doesn't show yet.",
+      properties: { method: { type: "string", enum: ["cheque", "stripe", "bank", "other"] }, note: { type: "string", description: "e.g. cheque #1234 received today." } },
+      required: ["method", "note"],
+      additionalProperties: false,
+    },
+  },
+  required: ["orderNumber"],
+  additionalProperties: false,
+};
+const PAUSE_CHASE_SCHEMA = {
+  type: "object",
+  properties: {
+    orderNumber: ORDER_NUMBER_PROP,
+    until: { type: ["string", "null"], description: "YYYY-MM-DD to pause the customer chase emails until; null = resume now. The order stays held either way." },
+    note: { type: "string" },
+  },
+  required: ["orderNumber", "until"],
+  additionalProperties: false,
+};
+const SET_HOLD_RULE_SCHEMA = {
+  type: "object",
+  properties: {
+    customerId: { type: "string", description: "Finance customer id from find_customer." },
+    preset: { type: "string", enum: ["strict", "standard", "relaxed", "never", "custom"], description: "strict = hold as soon as an invoice is overdue; standard = 15 days overdue; relaxed = 30; never = never auto-hold; custom = give graceDays." },
+    graceDays: { type: "integer", description: "custom only: hold once an invoice is more than this many days past due." },
+    minOverdue: { type: "number", description: "custom only: minimum overdue $ before holding (default $50)." },
+    emailWarehouse: { type: "boolean", description: "Email the warehouse when it holds (default true)." },
+    chaseCustomer: { type: "boolean", description: "Also email the customer + chase (default false)." },
+    autoReleaseOnPayment: { type: "boolean", description: "Release automatically once QuickBooks shows it paid (default true)." },
+    note: { type: "string" },
+  },
+  required: ["customerId", "preset"],
+  additionalProperties: false,
+};
 
 const NUM = { type: "number" };
 const EDIT_INVOICE_SCHEMA = {
@@ -520,6 +583,23 @@ export async function buildPreview(tool: string, args: Record<string, unknown>):
       if (changed.invoiceTo) push("Also", "Updates the customer's email in QuickBooks (invoices QuickBooks sends on its own)");
       break;
     }
+    case "hold_order":
+    case "release_order":
+    case "pause_hold_chase":
+    case "set_hold_rule": {
+      const { previewHoldChatTool } = await import("../hold-orders/chat-tools.js");
+      try {
+        // The customer row (if any) was already pushed above for set_hold_rule;
+        // the hold module builds its own rows, so start clean.
+        rows.length = 0;
+        rows.push(...(await previewHoldChatTool(tool, args)));
+      } catch (err) {
+        const issue = (err as { issues?: Array<{ path: Array<string | number>; message: string }> }).issues?.[0];
+        if (issue) throw new ToolInputError(`${issue.path.join(".") || "input"}: ${issue.message}`);
+        throw new ToolInputError(err instanceof Error ? err.message : String(err));
+      }
+      break;
+    }
     case "edit_invoice_qbo": {
       const { EditInvoiceArgs, previewInvoiceEdit } = await import("../invoice-edit/service.js");
       const parsedEdit = EditInvoiceArgs.safeParse(args);
@@ -632,6 +712,26 @@ export const OPS_FINANCE_WRITES: ToolDef[] = [
     "edit_invoice_qbo",
     "Propose editing one QuickBooks invoice: change/remove/add lines (qty, unit price, description), invoice date, due date, terms, the message on the invoice, tracking / ship date / ship via, existing custom fields (e.g. P.O. Number), and the invoice's billing To/Cc email; optionally re-send it after. Use find_invoice first (and qbo_query for line ids if needed). Refused for paid or part-paid invoices (use a credit memo) and void invoices; it can never void. Finance admins only. The card shows every change before → after and the new subtotal.",
     EDIT_INVOICE_SCHEMA,
+  ),
+  hubWriteTool(
+    "hold_order",
+    "Propose putting one Shopify order on hold (Hold Orders): by default the warehouse gets the ⚠ HOLD alert; optionally also email the customer and start the chase. Use hold_board to see what's held / at risk first.",
+    HOLD_ORDER_SCHEMA,
+  ),
+  hubWriteTool(
+    "release_order",
+    "Propose releasing a held order: by default the warehouse is told it's good to send (and the inbox HOLD thread closes). If the customer paid in a way QuickBooks doesn't show yet (cheque, Stripe, bank), pass paidOutsideQbo with how.",
+    RELEASE_ORDER_SCHEMA,
+  ),
+  hubWriteTool(
+    "pause_hold_chase",
+    "Propose pausing a held order's customer chase emails until a date (e.g. they promised to pay by then), or resuming them (until null). The order stays held.",
+    PAUSE_CHASE_SCHEMA,
+  ),
+  hubWriteTool(
+    "set_hold_rule",
+    "Propose setting a customer's automatic hold rule in Hold Orders: strict / standard (15 days overdue) / relaxed (30) / never / custom days overdue. The card shows the customer's terms, the hold day and which orders it would hold today. Finance admins only.",
+    SET_HOLD_RULE_SCHEMA,
   ),
   hubWriteTool(
     "dismiss_email_review",
