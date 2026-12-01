@@ -37,6 +37,19 @@ export function defaultCustomerMemo(returnType: RmaReturnType): string {
   }
 }
 
+/**
+ * True for the "a required QBO item isn't configured" guards (Discount item,
+ * shipping/restocking fee items). These fire before anything is sent to QBO,
+ * so routes report them as a readable 409 instead of a 500.
+ */
+export function isCreditMemoConfigError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.message.startsWith("Discount credit memo: no QBO Discount item") ||
+    /^RMA (shipping|restocking)-fee deduction requested but rma_\w+_fee_item_id is not configured/.test(err.message)
+  );
+}
+
 export function assertDiscountItemConfigured(itemId: string | null | undefined): asserts itemId is string {
   if (!itemId || !itemId.trim()) {
     throw new Error(

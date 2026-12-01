@@ -3,6 +3,7 @@ import {
   assertDiscountItemConfigured,
   creditMemoDocNumber,
   defaultCustomerMemo,
+  isCreditMemoConfigError,
   pointLinesAtDiscountItem,
   unitPriceForTotal,
 } from "./credit-memo-kind.js";
@@ -58,6 +59,23 @@ describe("discount credit memo (CR#####)", () => {
     expect(unitPriceForTotal("", "4")).toBeNull();
     expect(unitPriceForTotal("25", "0")).toBeNull();
     expect(unitPriceForTotal("-5", "1")).toBeNull();
+  });
+
+  it("missing-item guards are recognised as config errors (409, not 500)", () => {
+    let caught: unknown;
+    try {
+      assertDiscountItemConfigured("");
+    } catch (e) {
+      caught = e;
+    }
+    expect(isCreditMemoConfigError(caught)).toBe(true);
+    expect(
+      isCreditMemoConfigError(
+        new Error("RMA shipping-fee deduction requested but rma_shipping_fee_item_id is not configured. Create …"),
+      ),
+    ).toBe(true);
+    expect(isCreditMemoConfigError(new Error("QBO 500"))).toBe(false);
+    expect(isCreditMemoConfigError("nope")).toBe(false);
   });
 
   it("refuses to send with no Discount item configured", () => {

@@ -43,6 +43,7 @@ import { classifyOperatorFeeLine } from "../../modules/returns/credit-memo-build
 import { loadAppSettings } from "../../modules/statements/settings.js";
 import {
   assertDiscountItemConfigured,
+  isCreditMemoConfigError,
   creditMemoDocNumber,
   pointLinesAtDiscountItem,
 } from "../../modules/returns/credit-memo-kind.js";
@@ -561,14 +562,26 @@ const returnsRoute: FastifyPluginAsync = async (app) => {
         reply.code(400);
         return { error: "Invalid body", details: parse.error.flatten() };
       }
-      const result = await issueCreditMemo(req.params.id, {
-        userId: user.id,
-        shippingDeduction: parse.data.shippingDeduction,
-        restockingFee: parse.data.restockingFee,
-        itemOverrides: parse.data.itemOverrides,
-        applyTax: parse.data.applyTax,
-        taxCodeRef: parse.data.taxCodeRef,
-      });
+      let result;
+      try {
+        result = await issueCreditMemo(req.params.id, {
+          userId: user.id,
+          shippingDeduction: parse.data.shippingDeduction,
+          restockingFee: parse.data.restockingFee,
+          itemOverrides: parse.data.itemOverrides,
+          applyTax: parse.data.applyTax,
+          taxCodeRef: parse.data.taxCodeRef,
+        });
+      } catch (err) {
+        // Missing-configuration guards (Discount item / fee items) run
+        // before anything reaches QBO — surface them as a readable 409
+        // instead of a bare 500 so the operator knows what to set.
+        if (isCreditMemoConfigError(err)) {
+          reply.code(409);
+          return { error: (err as Error).message };
+        }
+        throw err;
+      }
       return mapServiceResult(result, reply);
     },
   );
