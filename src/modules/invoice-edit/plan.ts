@@ -152,13 +152,17 @@ export function planInvoiceEdit(
     if (lineLabel(next) !== lineLabel(l)) rows.push({ field: `Line ${l.Id}`, value: `${lineLabel(l)}  →  ${lineLabel(next)}` });
     newLines.push(next);
   }
+  // Added lines take the invoice's own tax treatment (its first goods line's
+  // TaxCodeRef), so a taxable invoice doesn't get an untaxed line; NON only
+  // when there's nothing to copy (Feldart's B2B default).
+  const taxCode = goods.find((l) => l.SalesItemLineDetail?.TaxCodeRef?.value)?.SalesItemLineDetail?.TaxCodeRef?.value ?? "NON";
   adds.forEach((a, i) => {
     const item = resolvedAdds[i]!;
     const line: QboInvoiceLine = {
       DetailType: "SalesItemLineDetail",
       Amount: round2(a.qty * a.unitPrice),
       Description: a.description?.trim() || a.sku,
-      SalesItemLineDetail: { ItemRef: { value: item.itemId, name: item.name }, Qty: a.qty, UnitPrice: a.unitPrice, TaxCodeRef: { value: "NON" } },
+      SalesItemLineDetail: { ItemRef: { value: item.itemId, name: item.name }, Qty: a.qty, UnitPrice: a.unitPrice, TaxCodeRef: { value: taxCode } },
     };
     rows.push({ field: "Add line", value: `${lineLabel(line)} (QuickBooks item: ${item.name})` });
     newLines.push(line);

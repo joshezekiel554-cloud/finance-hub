@@ -55,6 +55,16 @@ describe("invoice edit planner", () => {
     expect(p.rows.map((r) => r.field)).toEqual(["Line 1", "Remove line 2", "Add line", "Subtotal"]);
   });
 
+  it("added lines copy the invoice's tax code (alice: no untaxed line on a taxable invoice)", () => {
+    const taxed = inv();
+    for (const l of taxed.Line!) if (l.SalesItemLineDetail) l.SalesItemLineDetail.TaxCodeRef = { value: "TAX" };
+    const p = planInvoiceEdit(taxed, { addLines: [{ sku: "CUP-01", qty: 1, unitPrice: 5 }] }, [{ itemId: "99", name: "Cup" }]);
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+    const added = (p.payload.Line as Array<{ SalesItemLineDetail?: { TaxCodeRef?: { value: string } } }>).at(-1)!;
+    expect(added.SalesItemLineDetail?.TaxCodeRef?.value).toBe("TAX");
+  });
+
   it("header-only edits don't send lines", () => {
     const p = planInvoiceEdit(inv(), {
       dueDate: "2026-12-15",
