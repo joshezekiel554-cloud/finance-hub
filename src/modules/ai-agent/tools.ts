@@ -47,6 +47,7 @@ import {
 import { createLogger } from "../../lib/logger.js";
 import { env } from "../../lib/env.js";
 import { EditInvoiceArgs, type EditInvoiceArgsT } from "../invoice-edit/service.js";
+import { HoldOrderArgs, PauseChaseArgs, ReleaseOrderArgs, SetHoldRuleArgs } from "../hold-orders/chat-tools.js";
 
 const log = createLogger({ module: "ai-agent.tools" });
 
@@ -1191,6 +1192,30 @@ const editInvoiceQboTool: Tool<EditInvoiceArgsT> = {
   },
 };
 
+// Feldart AI (hub) ops: Hold Orders by chat — hold / release / pause the
+// customer chase / set a customer's hold rule. Same actions as the Hold
+// Orders app (modules/hold-orders/chat-tools.ts).
+function holdChatTool<S extends z.ZodTypeAny>(name: string, description: string, schema: S): Tool<z.infer<S>> {
+  return {
+    name,
+    description,
+    argsSchema: schema as unknown as z.ZodType<z.infer<S>, z.ZodTypeDef, unknown>,
+    execute: async (args, ctx) => {
+      try {
+        const { executeHoldChatTool } = await import("../hold-orders/chat-tools.js");
+        return await executeHoldChatTool(name, args, { userId: ctx.userId });
+      } catch (err) {
+        log.error({ err, proposalId: ctx.proposalId, tool: name }, "hold chat tool failed");
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  };
+}
+const holdOrderTool = holdChatTool("hold_order", "Put a Shopify order on hold.", HoldOrderArgs);
+const releaseOrderTool = holdChatTool("release_order", "Release a held order.", ReleaseOrderArgs);
+const pauseHoldChaseTool = holdChatTool("pause_hold_chase", "Pause/resume a held order's customer chase emails.", PauseChaseArgs);
+const setHoldRuleTool = holdChatTool("set_hold_rule", "Set a customer's automatic hold rule.", SetHoldRuleArgs);
+
 const DismissEmailReviewArgs = z
   .object({
     invoiceId: z.string().max(64),
@@ -1485,6 +1510,10 @@ const TOOLS: Record<string, Tool> = {
   save_rma_tracking: saveRmaTrackingTool as Tool,
   send_invoice_qbo: sendInvoiceQboTool as Tool,
   edit_invoice_qbo: editInvoiceQboTool as Tool,
+  hold_order: holdOrderTool as Tool,
+  release_order: releaseOrderTool as Tool,
+  pause_hold_chase: pauseHoldChaseTool as Tool,
+  set_hold_rule: setHoldRuleTool as Tool,
   dismiss_email_review: dismissEmailReviewTool as Tool,
   update_customer_emails: updateCustomerEmailsTool as Tool,
   rma_set_warehouse_number: rmaSetWarehouseNumberTool as Tool,
