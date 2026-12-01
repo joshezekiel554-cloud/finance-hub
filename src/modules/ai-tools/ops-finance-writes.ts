@@ -61,6 +61,67 @@ const TITLES: Record<string, string> = {
   rma_cancel: "Cancel RMA",
   receipt_confirm: "Confirm warehouse receipt → RMA",
   receipt_dismiss: "Dismiss warehouse receipt",
+  edit_invoice_qbo: "Edit invoice in QuickBooks",
+};
+
+/** Tools only a finance admin (ADMIN_EMAILS — Josh, Shaya) may propose. */
+export const ADMIN_ONLY_TOOLS = new Set(["edit_invoice_qbo"]);
+
+const NUM = { type: "number" };
+const EDIT_INVOICE_SCHEMA = {
+  type: "object",
+  properties: {
+    invoiceId: { type: "string", description: "Finance invoice id from find_invoice (not the QuickBooks number)." },
+    lineEdits: {
+      type: "array",
+      description: "Changes to EXISTING lines, by the line id shown by find_invoice / qbo_query (Line.Id). Lines you don't mention stay as they are.",
+      items: {
+        type: "object",
+        properties: {
+          lineId: { type: "string" },
+          qty: { ...NUM, description: "New quantity (> 0)." },
+          unitPrice: { ...NUM, description: "New unit price." },
+          description: { type: "string" },
+          remove: { type: "boolean", description: "true = delete this line." },
+        },
+        required: ["lineId"],
+        additionalProperties: false,
+      },
+    },
+    addLines: {
+      type: "array",
+      description: "New lines. sku is matched to the single active QuickBooks item with that SKU; if several match, the card error lists them — pass qbItemId.",
+      items: {
+        type: "object",
+        properties: {
+          sku: { type: "string" },
+          qbItemId: { type: "string" },
+          qty: NUM,
+          unitPrice: NUM,
+          description: { type: "string" },
+        },
+        required: ["sku", "qty", "unitPrice"],
+        additionalProperties: false,
+      },
+    },
+    txnDate: { type: "string", description: "Invoice date YYYY-MM-DD." },
+    dueDate: { type: "string", description: "Due date YYYY-MM-DD (changing terms does NOT move it — set it too)." },
+    terms: { type: "string", description: "QuickBooks terms name, e.g. Net 60." },
+    customerMemo: { type: "string", description: "Message shown on the invoice (empty string clears it)." },
+    trackingNum: { type: "string" },
+    shipDate: { type: "string", description: "YYYY-MM-DD." },
+    shipVia: { type: "string", description: "Carrier, e.g. UPS." },
+    customFields: {
+      type: "array",
+      description: "Existing invoice custom fields by name, e.g. P.O. Number.",
+      items: { type: "object", properties: { name: { type: "string" }, value: { type: "string" } }, required: ["name", "value"], additionalProperties: false },
+    },
+    billEmail: { type: "string", "x-feldart-typed": true, description: "Invoice email To — must be an address the person typed in this chat." },
+    billEmailCc: { type: "string", "x-feldart-typed": true, description: "Invoice email Cc (comma-separated) — addresses the person typed in this chat." },
+    resendAfterEdit: { type: "boolean", description: "true = re-send the updated invoice to the customer after saving." },
+  },
+  required: ["invoiceId"],
+  additionalProperties: false,
 };
 
 const CUSTOMER_ID_PROP_W = { type: "string", description: "Finance customer id from find_customer." };
@@ -459,6 +520,15 @@ export async function buildPreview(tool: string, args: Record<string, unknown>):
       if (changed.invoiceTo) push("Also", "Updates the customer's email in QuickBooks (invoices QuickBooks sends on its own)");
       break;
     }
+    case "edit_invoice_qbo": {
+      const { EditInvoiceArgs, previewInvoiceEdit } = await import("../invoice-edit/service.js");
+      const parsedEdit = EditInvoiceArgs.safeParse(args);
+      if (!parsedEdit.success) throw new ToolInputError(parsedEdit.error.issues[0]?.message ?? "invalid input");
+      const p = await previewInvoiceEdit(parsedEdit.data);
+      if (!p.ok) throw new ToolInputError(p.error);
+      rows.push(...p.rows);
+      break;
+    }
     case "create_admin_notification":
       push("Title", args.title);
       push("Message", args.message);
@@ -483,6 +553,9 @@ function hubWriteTool(name: string, description: string, input_schema: Record<st
     input_schema,
     async run(input, ctx: ToolContext) {
       if (!ctx.actorEmail) throw new ToolInputError("This change needs a signed-in member.");
+      if (ADMIN_ONLY_TOOLS.has(name) && !isFinanceAdmin(ctx.actorEmail)) {
+        throw new ToolInputError("Only a finance admin (Josh or Shaya) can make this change from chat.");
+      }
       const args = (input ?? {}) as Record<string, unknown>;
       const exec = getToolByName(name);
       if (!exec) throw new ToolInputError(`"${name}" isn't available.`);
@@ -554,6 +627,11 @@ export const OPS_FINANCE_WRITES: ToolDef[] = [
     "send_invoice_qbo",
     "Propose (re)sending one invoice to the customer from QuickBooks, to the customer's invoice email addresses on file. Use for invoices that bounced or were never emailed (invoice_email_issues) or when a customer says they didn't get it. If the address is wrong, fix the customer's email first.",
     SEND_INVOICE_SCHEMA,
+  ),
+  hubWriteTool(
+    "edit_invoice_qbo",
+    "Propose editing one QuickBooks invoice: change/remove/add lines (qty, unit price, description), invoice date, due date, terms, the message on the invoice, tracking / ship date / ship via, existing custom fields (e.g. P.O. Number), and the invoice's billing To/Cc email; optionally re-send it after. Use find_invoice first (and qbo_query for line ids if needed). Refused for paid or part-paid invoices (use a credit memo) and void invoices; it can never void. Finance admins only. The card shows every change before → after and the new subtotal.",
+    EDIT_INVOICE_SCHEMA,
   ),
   hubWriteTool(
     "dismiss_email_review",
