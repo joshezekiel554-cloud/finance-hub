@@ -2,7 +2,7 @@
 // "SHOP110386-1") whose own invoice "110386-1" isn't in the invoices mirror.
 // Plain DB reads (email_log + invoices + customers), no QBO/Shopify calls.
 
-import { and, gte, inArray, like } from "drizzle-orm";
+import { and, gte, inArray, like, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { emailLog } from "../../db/schema/crm.js";
 import { customers } from "../../db/schema/customers.js";
@@ -31,7 +31,7 @@ export async function loadSplitUninvoicedFacts(now: Date): Promise<SplitUninvoic
         like(emailLog.fromAddress, `%${SENDER}%`),
         like(emailLog.subject, `%${SUBJECT}%`),
         gte(emailLog.emailDate, since),
-        like(emailLog.body, "%PO Number:%SHOP%-%"),
+        sql`${emailLog.body} REGEXP 'PO Number:[[:space:]]*SHOP[0-9]+-[0-9]+[[:space:]]*<'`,
       ),
     );
   if (emails.length === 0) return [];

@@ -29,7 +29,7 @@ import {
   summarizeCharges,
   type ShipmentCharges,
 } from "../../integrations/extensiv/charges.js";
-import { and, count, desc, eq, gte, inArray, isNull, like, lt, max } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, like, lt, max, sql } from "drizzle-orm";
 import {
   parseShipmentHtml,
   reconcile,
@@ -2191,7 +2191,7 @@ async function loadOlderSplitShipmentEmails(before: Date): Promise<ParsedEmail[]
         like(emailLog.subject, `%${SUBJECT}%`),
         gte(emailLog.emailDate, from),
         lt(emailLog.emailDate, before),
-        like(emailLog.body, "%PO Number:%SHOP%-%"),
+        sql`${emailLog.body} REGEXP 'PO Number:[[:space:]]*SHOP[0-9]+-[0-9]+[[:space:]]*<'`,
       ),
     );
   return rows
