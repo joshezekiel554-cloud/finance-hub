@@ -47,6 +47,7 @@ import extReportsRoute from "./ext-reports.js";
 import extToolsRoute, { alertsRoute, proposalsRoute, signalsRoute } from "./ext-tools.js";
 import extFilesRoute, { storedFileRoute } from "./ext-files.js";
 import storiesRoute from "./ext-stories.js";
+import splitShipmentsRoute from "./ext-split-shipments.js";
 import hubAuthRoute from "./hub-auth.js";
 import ordersRoute from "./orders.js";
 import teamActivityRoute from "./team-activity.js";
@@ -134,6 +135,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // Hub Chief of Staff phase 3: customer stories (static paths win over
   // extRoute's /customers/:id).
   await app.register(storiesRoute, { prefix: "/api/ext" });
+  await app.register(splitShipmentsRoute, { prefix: "/api/ext" });
   // Signed short-lived PDF links handed out by the Feldart AI ops tools.
   // Browser-facing, so NOT under /api/ext (nginx 404s that publicly).
   await app.register(extFilesRoute, { prefix: "/api" });
