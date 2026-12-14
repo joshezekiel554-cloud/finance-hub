@@ -24,6 +24,10 @@ import { Button } from "../components/ui/button";
 import { ShipmentRowMobile } from "../components/invoicing/shipment-row-mobile";
 import { ExtensivShipmentPanel } from "../components/invoicing/extensiv-shipment-panel";
 import {
+  SplitShipmentPanel,
+  type SplitShipmentInfo,
+} from "../components/invoicing/split-shipment-panel";
+import {
   addSkusNeedingReference,
   formatRetail,
   isNonShopifyShipment,
@@ -183,6 +187,8 @@ type Row = {
       addsNeedingPrice: string[];
     };
   } | null;
+  // Split shipment (PO "SHOP110386-1") — billed on its own "-N" invoice.
+  splitShipment?: SplitShipmentInfo | null;
 };
 
 type DismissReason = "b2c_paid_upfront" | "etsy_faire" | "other";
@@ -487,6 +493,7 @@ export default function InvoicingTodayPage() {
                         poNumber={row.parsed.poNumber}
                         customerName={
                           row.qbInvoice?.customerName ??
+                          row.splitShipment?.parentInvoice?.customerName ??
                           row.shopifyOrder?.customerEmail ??
                           "(unknown)"
                         }
@@ -1206,6 +1213,7 @@ function ShipmentCard({
   const po = row.parsed.poNumber ?? "(no PO)";
   const customer =
     row.qbInvoice?.customerName ??
+    row.splitShipment?.parentInvoice?.customerName ??
     row.shopifyOrder?.customerEmail ??
     (row.parsed.endCustomerName || null) ??
     "(unknown)";
@@ -1590,7 +1598,11 @@ function ShipmentCard({
           </div>
         )}
 
-        {isNonShopifyShipment(row) && !row.qbInvoice ? (
+        {row.splitShipment && (
+          <SplitShipmentPanel gmailId={row.gmailId} split={row.splitShipment} />
+        )}
+
+        {row.splitShipment?.preview ? null : isNonShopifyShipment(row) && !row.qbInvoice ? (
           // Not a Shopify order (e.g. "MERKAZleathers", Etsy): the raw
           // "no shopify order number parsed" errors told the operator
           // nothing, so explain it plainly and show the Extensiv panel.

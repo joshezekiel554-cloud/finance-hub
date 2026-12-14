@@ -75,6 +75,17 @@ import type { Customer } from "../../db/schema/customers.js";
 import { invoiceBccForwards } from "../../db/schema/invoice-bcc-forwards.js";
 import { invoices } from "../../db/schema/invoices.js";
 import { getQueues, FORWARD_BCC_JOB } from "../../jobs/queues.js";
+import { nanoid } from "nanoid";
+import { auditLog } from "../../db/schema/audit.js";
+import { resolveItem } from "../../modules/invoice-edit/service.js";
+import {
+  buildSplitInvoicePayload,
+  buildSplitInvoicePreview,
+  parseSplitRef,
+  qbDocKeyForPo,
+  type SplitCreateLine,
+  type SplitInvoicePreview,
+} from "../../modules/b2b-invoicing/split-shipment.js";
 
 const log = createLogger({ component: "invoicing-route" });
 
@@ -176,6 +187,21 @@ export type InvoicingTodayRow = {
       add: number;
       addsNeedingPrice: string[];
     };
+  } | null;
+  // Non-null for a split shipment (PO "SHOP110386-1"): the warehouse shipped
+  // held pre-order items as a separate order, billed on their own invoice
+  // "110386-1". `preview` is set only while that invoice doesn't exist yet.
+  splitShipment: {
+    parentDocNumber: string;
+    docNumber: string;
+    parentInvoice: {
+      id: string;
+      customerName: string | null;
+      customerId: string | null;
+      totalAmt: number;
+      balance: number;
+    } | null;
+    preview: SplitInvoicePreview | null;
   } | null;
 };
 
@@ -601,9 +627,22 @@ const invoicingRoutes: FastifyPluginAsync = async (app) => {
     // Phase 2: ONE batched QBO query for all docNumbers we managed to parse.
     // Replaces the N parallel per-row queries that were tripping QBO's
     // leaky-bucket rate limit (HTTP 429).
-    const docNumbers = parsed
-      .map((p) => p.parseResult.shipment.shopifyOrderNumber)
-      .filter((d): d is string => Boolean(d));
+    // A split shipment ("SHOP110386-1") matches its OWN invoice "110386-1";
+    // its parent invoice is fetched too so the row can show the customer and
+    // the create step can copy the parent's header.
+    const docNumbers = Array.from(
+      new Set(
+        parsed.flatMap((p) => {
+          const s = p.parseResult.shipment;
+          const split = parseSplitRef(s.poNumber);
+          return split
+            ? [split.docNumber, split.parentOrderNumber]
+            : s.shopifyOrderNumber
+              ? [s.shopifyOrderNumber]
+              : [];
+        }),
+      ),
+    );
     let qbInvoiceMap = new Map<string, QboInvoice>();
     let qbSalesReceiptMap = new Map<string, QboSalesReceipt>();
     let qbBatchError: string | null = null;
@@ -878,6 +917,118 @@ const invoicingRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Batch dismiss for the "Dismiss all visible" page-level button.
+  // Create the separate invoice for a split shipment (PO "SHOP110386-1").
+  // Re-derives everything server-side from the source email — the client only
+  // names the shipment. Idempotent: if "110386-1" already exists in QBO it is
+  // returned untouched. The new invoice then shows on the row like any other
+  // and goes through the normal review + send flow.
+  app.post("/split-invoice", async (req, reply) => {
+    const user = await requireAuth(req);
+    const parse = z
+      .object({ gmailId: z.string().min(1).max(64) })
+      .safeParse(req.body);
+    if (!parse.success) {
+      return reply.code(400).send({ error: "invalid body" });
+    }
+    const { gmailId } = parse.data;
+
+    let parsedShipment;
+    try {
+      const email = await getMessage(gmailId);
+      parsedShipment = parseShipmentHtml(email.htmlBody).shipment;
+    } catch (err) {
+      log.error({ err, gmailId }, "split-invoice: source email fetch failed");
+      return reply.code(502).send({ error: "couldn't load the shipment email" });
+    }
+    const split = parseSplitRef(parsedShipment.poNumber);
+    if (!split) {
+      return reply.code(400).send({
+        error: `PO ${parsedShipment.poNumber ?? "(none)"} isn't a split shipment`,
+      });
+    }
+
+    const qb = new QboClient();
+    try {
+      const existing = await qb.getInvoiceByDocNumber(split.docNumber);
+      if (existing) {
+        return reply.send({ ok: true, created: false, invoiceId: existing.Id, docNumber: split.docNumber });
+      }
+      const parent = await qb.getInvoiceByDocNumber(split.parentOrderNumber);
+      if (!parent) {
+        return reply.code(409).send({
+          error: `No QuickBooks invoice ${split.parentOrderNumber} to copy the customer and terms from.`,
+        });
+      }
+      const shopifyOrder = await getOrderByName(new ShopifyClient(), split.parentOrderNumber).catch(
+        (err: unknown) => {
+          log.warn({ err, order: split.parentOrderNumber }, "split-invoice: shopify lookup failed");
+          return null;
+        },
+      );
+      const preview = buildSplitInvoicePreview({
+        split,
+        shipped: parsedShipment.lineItems.map((l) => ({ sku: l.sku, qty: Number(l.quantity) })),
+        shopifyOrder,
+        parentInvoice: parent,
+      });
+      if (preview.lines.length === 0) {
+        return reply.code(409).send({ error: "The shipment email has no items to bill." });
+      }
+      if (preview.missingPrice.length > 0) {
+        return reply.code(409).send({
+          error: `No price found for ${preview.missingPrice.join(", ")} — create this one by hand in QuickBooks.`,
+        });
+      }
+
+      const lines: SplitCreateLine[] = [];
+      for (const l of preview.lines) {
+        let itemId = l.itemId;
+        let itemName = l.itemName;
+        if (!itemId) {
+          const r = await resolveItem(qb, l.sku);
+          if (typeof r === "string") return reply.code(409).send({ error: r });
+          itemId = r.itemId;
+          itemName = r.name;
+        }
+        lines.push({ sku: l.sku, qty: l.qty, unitPrice: l.unitPrice!, itemId, itemName, taxCode: l.taxCode });
+      }
+
+      const payload = buildSplitInvoicePayload({
+        parent,
+        docNumber: split.docNumber,
+        txnDate: parsedShipment.shipDate,
+        lines,
+      });
+      const created = await qb.createInvoice(payload);
+
+      await db.insert(auditLog).values({
+        id: nanoid(24),
+        userId: user.id,
+        action: "invoice.split_create",
+        entityType: "qbo_invoice",
+        entityId: created.Id,
+        before: null,
+        after: {
+          docNumber: split.docNumber,
+          parentDocNumber: split.parentOrderNumber,
+          gmailId,
+          totalAmt: created.TotalAmt ?? preview.total,
+          lines: lines.map((l) => ({ sku: l.sku, qty: l.qty, unitPrice: l.unitPrice })),
+        },
+      });
+      log.info(
+        { docNumber: split.docNumber, invoiceId: created.Id, total: created.TotalAmt },
+        "split-shipment invoice created",
+      );
+      return reply.send({ ok: true, created: true, invoiceId: created.Id, docNumber: split.docNumber });
+    } catch (err) {
+      const detail =
+        (err as { response?: { data?: unknown } }).response?.data ?? (err as Error).message;
+      log.error({ err, detail, gmailId }, "split-invoice create failed");
+      return reply.code(502).send({ error: "QuickBooks rejected the invoice", detail });
+    }
+  });
+
   app.post("/dismiss-bulk", async (req, reply) => {
     await requireAuth(req);
     const schema = z.object({
@@ -1585,7 +1736,11 @@ async function buildRow(
   // the Shopify round-trip that dominates this handler's latency.
   wantShopify: boolean,
 ): Promise<{ row: InvoicingTodayRow; shopifyLookedUp: boolean }> {
-  const docNumber = parseResult.shipment.shopifyOrderNumber;
+  const split = parseSplitRef(parseResult.shipment.poNumber);
+  const docNumber = qbDocKeyForPo(
+    parseResult.shipment.poNumber,
+    parseResult.shipment.shopifyOrderNumber,
+  );
 
   // Resolve the matched QBO doc — Invoice first (the common case),
   // SalesReceipt only if the matched customer is B2B (B2C upfront-
@@ -1607,9 +1762,49 @@ async function buildRow(
     qbBatchError,
     shopify,
     wantShopify,
+    split
+      ? {
+          shopifyName: split.parentOrderNumber,
+          // No split invoice yet → still need the parent Shopify order to
+          // price the "Create invoice" preview.
+          lookupWhenUnresolved: true,
+        }
+      : undefined,
   );
   const qbInvoice = resolved?.doc ?? null;
   const docType = resolved?.docType ?? null;
+
+  // Split shipment with no "-N" invoice yet: price a preview the operator can
+  // turn into the invoice in one click.
+  let splitShipment: InvoicingTodayRow["splitShipment"] = null;
+  if (split) {
+    const parentInvoice = qbInvoiceMap.get(split.parentOrderNumber) ?? null;
+    splitShipment = {
+      parentDocNumber: split.parentOrderNumber,
+      docNumber: split.docNumber,
+      parentInvoice: parentInvoice
+        ? {
+            id: parentInvoice.Id,
+            customerName: parentInvoice.CustomerRef?.name ?? null,
+            customerId:
+              customerByQbId.get(parentInvoice.CustomerRef?.value ?? "")?.id ?? null,
+            totalAmt: parentInvoice.TotalAmt ?? 0,
+            balance: parentInvoice.Balance ?? 0,
+          }
+        : null,
+      preview: qbInvoice
+        ? null
+        : buildSplitInvoicePreview({
+            split,
+            shipped: parseResult.shipment.lineItems.map((l) => ({
+              sku: l.sku,
+              qty: Number(l.quantity),
+            })),
+            shopifyOrder,
+            parentInvoice,
+          }),
+    };
+  }
 
   // Run reconciler only when we have a QB doc + complete shipment metadata.
   let reconcileResult: InvoicingTodayRow["reconcileResult"] = null;
@@ -1747,6 +1942,7 @@ async function buildRow(
       : null,
     shopifyOrderError,
     reconcileResult,
+    splitShipment,
   };
   return { row, shopifyLookedUp };
 }
@@ -1839,6 +2035,7 @@ async function resolveLookups(
   qbBatchError: string | null,
   shopify: ShopifyClient,
   wantShopify: boolean,
+  splitOpts?: { shopifyName: string; lookupWhenUnresolved: boolean },
 ): Promise<ResolvedLookups> {
   if (!docNumber) {
     return {
@@ -1890,19 +2087,22 @@ async function resolveLookups(
   // against a 40-request bucket that leaks 2/s. Skip it for any row the
   // operator can't act on — the reconciler treats a missing Shopify order
   // exactly as it treats a failed lookup, so those rows still render.
-  const wantLookup = shouldLookupShopify({
-    wantShopify,
-    resolvedDocType: resolved?.docType ?? null,
-    emailStatus: resolved?.doc.EmailStatus ?? null,
-  });
+  const wantLookup =
+    shouldLookupShopify({
+      wantShopify,
+      resolvedDocType: resolved?.docType ?? null,
+      emailStatus: resolved?.doc.EmailStatus ?? null,
+    }) ||
+    (wantShopify && resolved === null && splitOpts?.lookupWhenUnresolved === true);
+  const shopifyName = splitOpts?.shopifyName ?? docNumber;
 
   let shopifyOrder: Awaited<ReturnType<typeof getOrderByName>> = null;
   let shopErr: string | null = null;
   if (wantLookup) {
     try {
-      shopifyOrder = await getOrderByName(shopify, docNumber);
+      shopifyOrder = await getOrderByName(shopify, shopifyName);
       if (shopifyOrder === null) {
-        shopErr = `no Shopify order matching ${docNumber}`;
+        shopErr = `no Shopify order matching ${shopifyName}`;
       }
     } catch (err) {
       shopErr = (err as Error).message;
