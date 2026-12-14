@@ -593,6 +593,16 @@ export class QboClient {
     }
   }
 
+  // Create a new Invoice. Same POST /invoice endpoint as updateInvoice — QBO
+  // treats a body without Id/SyncToken as a create. Kept as its own method so
+  // call sites read as what they are.
+  async createInvoice(payload: object): Promise<QboInvoice> {
+    if ("Id" in payload || "SyncToken" in payload) {
+      throw new Error("createInvoice payload must not carry Id/SyncToken");
+    }
+    return this.updateInvoice(payload);
+  }
+
   // Void an Invoice in QBO. POST /invoice?operation=void with { Id, SyncToken }.
   // QBO zeroes the balance and stamps the doc Voided (it stays in the ledger,
   // unlike a delete). Returns the voided Invoice (new SyncToken). 401 → forced

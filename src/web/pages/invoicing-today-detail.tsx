@@ -24,6 +24,10 @@ import { StickyActionBar, StickyActionBarSpacer } from "../components/sticky-act
 import { cn } from "../lib/cn";
 import { ExtensivShipmentPanel } from "../components/invoicing/extensiv-shipment-panel";
 import {
+  SplitShipmentPanel,
+  type SplitShipmentInfo,
+} from "../components/invoicing/split-shipment-panel";
+import {
   addSkusNeedingReference,
   formatRetail,
   isNonShopifyShipment,
@@ -131,6 +135,7 @@ type Row = {
     }>;
   } | null;
   qbInvoiceError: string | null;
+  splitShipment?: SplitShipmentInfo | null;
   // Server filed this row away with no operator input — currently only B2C
   // paid-upfront sales receipts, which have nothing to reconcile or send.
   // Mirrors the field on the list page's Row type.
@@ -629,7 +634,10 @@ function DetailBody(props: DetailBodyProps) {
         {/* QB error. An auto-hidden row also has no QB doc, but that is
             expected rather than a failure, so it gets a neutral
             explanation instead of the red lookup-error string. */}
-        {row.autoHidden ? (
+        {row.splitShipment && (
+          <SplitShipmentPanel gmailId={row.gmailId} split={row.splitShipment} />
+        )}
+        {row.splitShipment?.preview ? null : row.autoHidden ? (
           <Card>
             <CardBody>
               <Badge tone="neutral">auto-hidden: B2C paid upfront</Badge>
