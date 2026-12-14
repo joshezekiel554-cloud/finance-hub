@@ -11,12 +11,52 @@ import { dismissedShipments } from "../../db/schema/dismissed-shipments.js";
 import { parseShipmentHtml } from "../b2b-invoicing/parser.js";
 import { parseSplitRef } from "../b2b-invoicing/split-shipment.js";
 import type { SplitUninvoicedFacts } from "./finance-signals.js";
+import { env } from "../../lib/env.js";
+import { mintAppToHubToken } from "../../lib/hub-token.js";
+import { createLogger } from "../../lib/logger.js";
+
+const log = createLogger({ component: "hub-signals.split" });
+
+/** Engine split-orders feed row (only the fields finance reads). */
+export type EngineSplitOrder = {
+  ref: string;
+  state: string;
+  units?: number;
+  items?: Array<{ sku: string; qty: number }>;
+  shipDate?: string | null;
+};
+
+export type SplitOrdersFetcher = () => Promise<EngineSplitOrder[] | null>;
+
+/** Shipped splits from the engine feed (null when SPLIT_ORDERS_URL is unset). */
+export const fetchEngineSplitOrders: SplitOrdersFetcher = async () => {
+  if (!env.SPLIT_ORDERS_URL || !env.HUB_SECRET_FINANCE) return null;
+  const res = await fetch(env.SPLIT_ORDERS_URL, {
+    headers: {
+      authorization: `Bearer ${mintAppToHubToken({ secret: env.HUB_SECRET_FINANCE, ttlSeconds: 120 })}`,
+      accept: "application/json",
+    },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) throw new Error(`split-orders HTTP ${res.status}`);
+  const body = (await res.json()) as { orders?: EngineSplitOrder[] };
+  return Array.isArray(body.orders) ? body.orders : [];
+};
 
 const SENDER = "notifications@secure-wms.com";
 const SUBJECT = "requested transaction notification";
 const LOOKBACK_DAYS = 180;
 
-export async function loadSplitUninvoicedFacts(now: Date): Promise<SplitUninvoicedFacts[]> {
+export async function loadSplitUninvoicedFacts(
+  now: Date,
+  fetchEngine: SplitOrdersFetcher = fetchEngineSplitOrders,
+): Promise<SplitUninvoicedFacts[]> {
+  // Backup trigger: the engine's Extensiv feed, so a lost ship email can't
+  // hide a split. A failure here only drops the backup, never the signal.
+  const engine = await fetchEngine().catch((err: unknown) => {
+    log.warn({ err }, "split-orders feed unavailable — using ship emails only");
+    return null;
+  });
   const since = new Date(now.getTime() - LOOKBACK_DAYS * 86_400_000);
   const emails = await db
     .select({
@@ -34,15 +74,15 @@ export async function loadSplitUninvoicedFacts(now: Date): Promise<SplitUninvoic
         sql`${emailLog.body} REGEXP 'PO Number:[[:space:]]*SHOP[0-9]+-[0-9]+[[:space:]]*<'`,
       ),
     );
-  if (emails.length === 0) return [];
-
   const dismissed = new Set(
-    (
-      await db
-        .select({ gmailId: dismissedShipments.gmailId })
-        .from(dismissedShipments)
-        .where(inArray(dismissedShipments.gmailId, emails.map((e) => e.gmailMessageId)))
-    ).map((r) => r.gmailId),
+    emails.length === 0
+      ? []
+      : (
+          await db
+            .select({ gmailId: dismissedShipments.gmailId })
+            .from(dismissedShipments)
+            .where(inArray(dismissedShipments.gmailId, emails.map((e) => e.gmailMessageId)))
+        ).map((r) => r.gmailId),
   );
 
   // One entry per split invoice number; a re-sent notification keeps the
@@ -67,6 +107,28 @@ export async function loadSplitUninvoicedFacts(now: Date): Promise<SplitUninvoic
       shippedAt: e.emailDate,
       units: items.reduce((n, l) => n + l.qty, 0),
       skus: items.map((l) => l.sku),
+    });
+  }
+  // Engine-only shipments (no ship email in finance). A split whose email was
+  // dismissed is already handled, so a dismissed docNumber is skipped too.
+  const dismissedDocs = new Set<string>();
+  for (const e of emails) {
+    if (!dismissed.has(e.gmailMessageId)) continue;
+    const s = parseSplitRef(parseShipmentHtml(e.bodyHtml ?? e.body ?? "").shipment.poNumber);
+    if (s) dismissedDocs.add(s.docNumber);
+  }
+  for (const o of engine ?? []) {
+    if (o.state !== "shipped") continue;
+    const split = parseSplitRef(o.ref);
+    if (!split || byDoc.has(split.docNumber) || dismissedDocs.has(split.docNumber)) continue;
+    const items = (o.items ?? []).filter((i) => i.qty > 0);
+    const shippedAt = o.shipDate ? new Date(o.shipDate) : null;
+    if (items.length === 0 || !shippedAt || !Number.isFinite(shippedAt.getTime())) continue;
+    byDoc.set(split.docNumber, {
+      parent: split.parentOrderNumber,
+      shippedAt,
+      units: items.reduce((n, i) => n + i.qty, 0),
+      skus: items.map((i) => i.sku),
     });
   }
   if (byDoc.size === 0) return [];

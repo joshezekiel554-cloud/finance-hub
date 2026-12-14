@@ -185,6 +185,10 @@ const schema = z.object({
   // Called with an app→hub token signed with HUB_SECRET_FINANCE. Unset (or
   // no HUB_SECRET_FINANCE) = the check is skipped silently.
   SKU_MAP_URL: optionalSecret().pipe(z.string().url().optional()),
+  // Split-shipment backup trigger (2026-12-14): the engine's split-orders feed
+  // via the hub proxy (prod: http://127.0.0.1:3020/api/svc/split-orders),
+  // app→hub token signed with HUB_SECRET_FINANCE. Unset = emails only.
+  SPLIT_ORDERS_URL: optionalSecret().pipe(z.string().url().optional()),
   HUB_SHARED_SECRET_RETIRED: z
     .string()
     .default("")
