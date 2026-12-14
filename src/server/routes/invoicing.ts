@@ -508,6 +508,20 @@ const invoicingRoutes: FastifyPluginAsync = async (app) => {
       log.error({ err }, "email_log shipment fetch failed");
     }
 
+    // Split shipments ("SHOP110386-1") stay on the page until they're billed,
+    // however old (operator 2026-12-14). Pull older ones too; rows that turn
+    // out to be sent or dismissed are dropped after enrichment below.
+    const olderSplitIds = new Set<string>();
+    try {
+      const older = await loadOlderSplitShipmentEmails(sinceDate);
+      for (const e of older) {
+        olderSplitIds.add(e.id);
+        dbEmails.push(e);
+      }
+    } catch (err) {
+      log.error({ err }, "older split-shipment fetch failed");
+    }
+
     let gmailEmails: ParsedEmail[] = [];
     let gmailError: string | null = null;
     try {
@@ -731,7 +745,17 @@ const invoicingRoutes: FastifyPluginAsync = async (app) => {
         !dismissedIds.has(p.gmailId),
       ),
     );
-    const rows: InvoicingTodayRow[] = built.map((b) => b.row);
+    // Older split shipments only earn a place while there's still billing to
+    // do: drop them once their invoice is emailed or the row is dismissed.
+    const rows: InvoicingTodayRow[] = built
+      .map((b) => b.row)
+      .filter(
+        (r) =>
+          !olderSplitIds.has(r.gmailId) ||
+          (r.splitShipment !== null &&
+            !dismissedIds.has(r.gmailId) &&
+            r.qbInvoice?.emailStatus !== "EmailSent"),
+      );
     const shopifyLookups = built.filter((b) => b.shopifyLookedUp).length;
 
     // Rows the SalesReceipt gate filed away on the operator's behalf. Logged
@@ -2141,4 +2165,54 @@ export function invoiceLinesForReconcile(
     });
   }
   return out;
+}
+
+// Split-shipment emails ("PO Number: SHOP110386-1") older than the Today
+// window, back SPLIT_KEEP_DAYS. Same shape as the window query above.
+const SPLIT_KEEP_DAYS = 180;
+async function loadOlderSplitShipmentEmails(before: Date): Promise<ParsedEmail[]> {
+  const from = new Date(before.getTime() - SPLIT_KEEP_DAYS * 24 * 60 * 60 * 1000);
+  const rows = await db
+    .select({
+      gmailMessageId: emailLog.gmailMessageId,
+      threadId: emailLog.threadId,
+      fromAddress: emailLog.fromAddress,
+      toAddress: emailLog.toAddress,
+      subject: emailLog.subject,
+      snippet: emailLog.snippet,
+      body: emailLog.body,
+      bodyHtml: emailLog.bodyHtml,
+      emailDate: emailLog.emailDate,
+    })
+    .from(emailLog)
+    .where(
+      and(
+        like(emailLog.fromAddress, `%${SENDER}%`),
+        like(emailLog.subject, `%${SUBJECT}%`),
+        gte(emailLog.emailDate, from),
+        lt(emailLog.emailDate, before),
+        like(emailLog.body, "%PO Number:%SHOP%-%"),
+      ),
+    );
+  return rows
+    .filter((row) => {
+      const m = /PO Number:\s*(SHOP\S+?)\s*<br/i.exec(row.body ?? "");
+      return parseSplitRef(m?.[1] ?? null) !== null;
+    })
+    .map((row) => ({
+      id: row.gmailMessageId,
+      threadId: row.threadId ?? "",
+      messageIdHeader: "",
+      from: row.fromAddress ?? "",
+      to: row.toAddress ?? "",
+      fromEmail: row.fromAddress ?? "",
+      toEmail: row.toAddress ?? "",
+      subject: row.subject ?? "",
+      date: row.emailDate.toISOString(),
+      emailDate: row.emailDate,
+      body: row.body ?? "",
+      htmlBody: row.bodyHtml ?? "",
+      snippet: row.snippet ?? "",
+      labelIds: [],
+    }));
 }
