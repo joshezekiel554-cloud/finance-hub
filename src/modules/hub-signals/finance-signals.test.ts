@@ -3,6 +3,7 @@ import {
   buildChaseSignals,
   buildCustomerPromiseSignals,
   buildPromiseSignals,
+  buildSplitUninvoicedSignals,
   buildSuggestedSignals,
   dedupeByKey,
   pickFollowUp,
@@ -364,5 +365,31 @@ describe("sortSignals with suggestions", () => {
       ...buildChaseSignals([chase({ level: 1, balance: 100 })], ctx),
     ]);
     expect(sorted.map((s) => s.kind)).toEqual(["chase-no-reply", "promise-suggested"]);
+  });
+});
+
+describe("buildSplitUninvoicedSignals", () => {
+  const facts = (days: number) => ({
+    docNumber: "110386-1",
+    parentDocNumber: "110386",
+    shippedAt: daysAgo(days),
+    units: 7,
+    skus: ["BHZLRS01", "NHRA01"],
+    customerId: "cust1",
+    customerName: "Creative Elements",
+  });
+
+  it("waits 2 days, then nudges; high after a week", () => {
+    expect(buildSplitUninvoicedSignals([facts(1)], ctx)).toEqual([]);
+    const [s] = buildSplitUninvoicedSignals([facts(3)], ctx);
+    expect(s).toMatchObject({
+      key: "finance.split-uninvoiced.110386-1",
+      kind: "split-uninvoiced",
+      severity: "medium",
+      dedupe: "customer:cust1",
+      tags: { splitDoc: "110386-1", units: 7, daysSinceShip: 3 },
+    });
+    expect(signalContractProblems(s!, ctx.baseUrl)).toEqual([]);
+    expect(buildSplitUninvoicedSignals([facts(8)], ctx)[0]!.severity).toBe("high");
   });
 });

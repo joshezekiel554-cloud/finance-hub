@@ -30,6 +30,9 @@
 //     days in 2 years has gone > 1.5× their usual gap (and ≥ 14 days).
 //   finance.season-missed (sales) — bought a season's SKUs in each of the
 //     last 3 seasons but nothing yet this cycle (needs SKU_MAP_URL).
+//   finance.split-uninvoiced (2026-12-14) — a split pre-order shipment (PO
+//     "SHOP110386-1") shipped ≥ 2 days ago and its own invoice "110386-1"
+//     doesn't exist yet. Clears itself once the invoice syncs.
 // Every signal carries customer.email (lower-cased) so the hub can join it
 // to the customer's story; money signals also get tags payUsualDays and
 // promiseRecord ("kept/resolved") when known.
@@ -56,6 +59,7 @@ import {
   type PayBehaviour,
 } from "../hub-stories/story.js";
 import { loadStorySignalFacts } from "./story-signal-loads.js";
+import { loadSplitUninvoicedFacts } from "./split-signal-loads.js";
 
 const log = createLogger({ component: "hub-signals" });
 
@@ -87,7 +91,8 @@ export type SignalKind =
   | "pay-slipping"
   | "big-order-overdue"
   | "reorder-due"
-  | "season-missed";
+  | "season-missed"
+  | "split-uninvoiced";
 
 /** Money nudges (get payUsualDays / promiseRecord tags); the rest are sales. */
 export const MONEY_KINDS: ReadonlySet<SignalKind> = new Set<SignalKind>([
@@ -96,6 +101,7 @@ export const MONEY_KINDS: ReadonlySet<SignalKind> = new Set<SignalKind>([
   "promise-suggested",
   "pay-slipping",
   "big-order-overdue",
+  "split-uninvoiced",
 ]);
 export type SignalTags = Record<string, string | number | boolean>;
 
@@ -934,7 +940,58 @@ const KIND_ORDER: Record<SignalKind, number> = {
   "promise-suggested": 4,
   "reorder-due": 5,
   "season-missed": 6,
+  "split-uninvoiced": 2,
 };
+
+// ---------------------------------------------------------------------------
+// split-uninvoiced
+// ---------------------------------------------------------------------------
+
+export type SplitUninvoicedFacts = {
+  docNumber: string; // "110386-1"
+  parentDocNumber: string; // "110386"
+  shippedAt: Date; // ship email time
+  units: number;
+  skus: string[];
+  customerId: string;
+  customerName: string;
+};
+
+export const SPLIT_UNINVOICED_MIN_DAYS = 2;
+
+export function buildSplitUninvoicedSignals(
+  rows: SplitUninvoicedFacts[],
+  ctx: { now: Date; baseUrl: string },
+): Signal[] {
+  const out: Signal[] = [];
+  for (const r of rows) {
+    const days = daysBetween(r.shippedAt, ctx.now);
+    if (days < SPLIT_UNINVOICED_MIN_DAYS) continue;
+    out.push({
+      key: safeKey(`finance.split-uninvoiced.${r.docNumber}`),
+      kind: "split-uninvoiced",
+      severity: days >= 7 ? "high" : "medium",
+      title: clip(
+        `${r.customerName}: split shipment ${r.docNumber} shipped ${days} days ago and isn't invoiced (${r.units} units)`,
+        160,
+      ),
+      detail: clip(
+        `Held pre-order items from order ${r.parentDocNumber} shipped on their own (${r.skus.join(", ")}). Create invoice ${r.docNumber} from Invoicing Today.`,
+        400,
+      ),
+      since: r.shippedAt.toISOString(),
+      customer: { id: r.customerId, name: r.customerName },
+      amount: { value: 0, currency: "USD" },
+      links: [
+        { label: "Invoicing Today", url: `${ctx.baseUrl}/invoicing` },
+        { label: `${r.customerName}: invoices`, url: `${ctx.baseUrl}/customers/${r.customerId}?tab=invoices` },
+      ],
+      dedupe: `customer:${r.customerId}`,
+      tags: { splitDoc: r.docNumber, parentDoc: r.parentDocNumber, units: r.units, daysSinceShip: days },
+    });
+  }
+  return out;
+}
 
 export function sortSignals(signals: Signal[]): Signal[] {
   return [...signals].sort(
@@ -967,6 +1024,9 @@ export async function loadFinanceSignals(ctx: { now: Date; baseUrl: string }): P
     loadCustomerPromiseFacts(ctx.now).catch(fail("promise-missed")) as Promise<CustomerPromiseFacts[]>,
     loadSuggestionFacts(ctx.now).catch(fail("promise-suggested")) as Promise<SuggestionFacts[]>,
   ]);
+  const splitFacts = loadSplitUninvoicedFacts(ctx.now).catch(
+    fail("split-uninvoiced"),
+  ) as Promise<SplitUninvoicedFacts[]>;
   // Phase 3 starts its candidate queries at once; it only waits for the
   // phase 1–2 customer ids before loading ledgers for the enrichment tags.
   const storyFacts = loadStorySignalFacts({
@@ -982,7 +1042,11 @@ export async function loadFinanceSignals(ctx: { now: Date; baseUrl: string }): P
     fail("story")(err);
     return null;
   });
-  const [[chase, promise, customerPromise, suggested], story] = await Promise.all([phase12, storyFacts]);
+  const [[chase, promise, customerPromise, suggested], story, split] = await Promise.all([
+    phase12,
+    storyFacts,
+    splitFacts,
+  ]);
   const built = dedupeByKey([
     // The customer-level promise is the richer record; the held-order
     // variant with the same customer + date is dropped.
@@ -990,6 +1054,7 @@ export async function loadFinanceSignals(ctx: { now: Date; baseUrl: string }): P
     ...buildPromiseSignals(promise, ctx),
     ...buildChaseSignals(chase, ctx),
     ...buildSuggestedSignals(suggested, ctx),
+    ...buildSplitUninvoicedSignals(split, ctx),
     ...(story
       ? [
           ...buildBigOrderSignals(story.bigOrders, ctx),
