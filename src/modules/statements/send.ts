@@ -301,6 +301,63 @@ async function fetchInvoiceLinks(
   return map;
 }
 
+type QboPaymentRow = {
+  Id: string;
+  PaymentRefNum?: string;
+  TxnDate?: string;
+  TotalAmt?: number;
+  UnappliedAmt?: number;
+};
+
+// Payments whose money isn't (fully) applied to an invoice — QBO keeps the
+// remainder as customer credit (Payment.UnappliedAmt). The statement lists
+// them alongside credit memos so the net amount due matches QBO (operator
+// 2026-12-16). UnappliedAmt isn't a filterable query field, so filter here.
+// qbId is namespaced "payment:<Id>" so it can never collide with a credit
+// memo Id in the book lookup (payments have no book → Feldart).
+async function fetchUnappliedPayments(
+  qbCustomerId: string,
+): Promise<StatementCreditMemoInput[]> {
+  const safeId = qbCustomerId.replace(/'/g, "''");
+  const data = await qboQuery<{
+    QueryResponse: { Payment?: QboPaymentRow[] };
+  }>({
+    query: `SELECT * FROM Payment WHERE CustomerRef = '${safeId}' ORDERBY TxnDate DESC MAXRESULTS 1000`,
+  });
+  const rows: StatementCreditMemoInput[] = [];
+  for (const p of data.QueryResponse.Payment ?? []) {
+    const unapplied = Math.round((p.UnappliedAmt ?? 0) * 100) / 100;
+    if (unapplied <= 0) continue;
+    rows.push({
+      kind: "payment",
+      qbId: `payment:${p.Id}`,
+      docNumber: p.PaymentRefNum ?? null,
+      txnDate: p.TxnDate ?? null,
+      balance: unapplied,
+      description:
+        p.TotalAmt !== undefined && Math.abs(p.TotalAmt - unapplied) > 0.005
+          ? `${formatMoney(unapplied)} of ${formatMoney(p.TotalAmt)} not yet applied`
+          : null,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Everything that counts as available credit on a statement: open credit
+ * memos + unapplied payments. Shared by send, attach, and both preview
+ * routes so every surface shows the same net amount.
+ */
+export async function fetchStatementCredits(
+  qbCustomerId: string,
+): Promise<StatementCreditMemoInput[]> {
+  const [memos, payments] = await Promise.all([
+    fetchUnappliedCreditMemos(qbCustomerId),
+    fetchUnappliedPayments(qbCustomerId),
+  ]);
+  return [...memos, ...payments];
+}
+
 // Customer-scoped unapplied-credit-memo query. Pulls everything with a
 // non-zero remaining balance for the given QB customer id; QBO filters
 // the rest server-side so this is a single round-trip. Returns the
@@ -485,8 +542,11 @@ export async function loadOpenInvoicesByBook(
 // show THAT book's credits; previously a TJ statement would list
 // Feldart credits too (latent origin-split gap, flagged to operator
 // 2026-07-14).
+// Unapplied payments carry no book: they go to `paymentBook` (the
+// statement's own book for a single-book TJ statement, else Feldart).
 export async function scopeCreditMemosByBook(
   rows: StatementCreditMemoInput[],
+  paymentBook: "feldart" | "tj" = "feldart",
 ): Promise<Map<"feldart" | "tj", StatementCreditMemoInput[]>> {
   const out = new Map<"feldart" | "tj", StatementCreditMemoInput[]>([
     ["feldart", []],
@@ -494,7 +554,8 @@ export async function scopeCreditMemosByBook(
   ]);
   if (rows.length === 0) return out;
   const originByQbId = new Map<string, "feldart" | "tj">();
-  const dbRows = await db
+  const memoIds = rows.filter((r) => r.kind !== "payment").map((r) => r.qbId);
+  const dbRows = memoIds.length === 0 ? [] : await db
     .select({
       qbCreditMemoId: creditMemosTable.qbCreditMemoId,
       origin: creditMemosTable.origin,
@@ -503,12 +564,13 @@ export async function scopeCreditMemosByBook(
     .where(
       inArray(
         creditMemosTable.qbCreditMemoId,
-        rows.map((r) => r.qbId),
+        memoIds,
       ),
     );
   for (const r of dbRows) originByQbId.set(r.qbCreditMemoId, r.origin);
   for (const row of rows) {
-    out.get(originByQbId.get(row.qbId) ?? "feldart")!.push(row);
+    const book = row.kind === "payment" ? paymentBook : (originByQbId.get(row.qbId) ?? "feldart");
+    out.get(book)!.push(row);
   }
   return out;
 }
@@ -594,7 +656,7 @@ export async function buildStatementPdfAttachment(
   try {
     [invoiceLinks, creditMemos, settings] = await Promise.all([
       fetchInvoiceLinks(qbInvoiceIds),
-      fetchUnappliedCreditMemos(customer.qbCustomerId),
+      fetchStatementCredits(customer.qbCustomerId),
       loadAppSettings(),
     ]);
   } catch (err) {
@@ -604,7 +666,7 @@ export async function buildStatementPdfAttachment(
       err instanceof Error ? err.message : "QBO lookup failed",
     );
   }
-  const creditsByBook = await scopeCreditMemosByBook(creditMemos);
+  const creditsByBook = await scopeCreditMemosByBook(creditMemos, origin === "tj" ? "tj" : "feldart");
   const scopedCreditMemos = booksForOrigin(origin).flatMap(
     (b) => creditsByBook.get(b) ?? [],
   );
@@ -763,7 +825,7 @@ export async function sendStatement(
   try {
     [invoiceLinks, creditMemos, userName, settings] = await Promise.all([
       fetchInvoiceLinks(qbInvoiceIds),
-      fetchUnappliedCreditMemos(customer.qbCustomerId),
+      fetchStatementCredits(customer.qbCustomerId),
       loadUserName(userId),
       loadAppSettings(),
     ]);
@@ -795,7 +857,7 @@ export async function sendStatement(
   // Scope the QBO credit memos to the requested book(s) via the synced
   // origin classification, then hydrate the open invoices with their
   // QBO Pay-now URLs (where available) for the PDF renderer.
-  const creditsByBook = await scopeCreditMemosByBook(creditMemos);
+  const creditsByBook = await scopeCreditMemosByBook(creditMemos, origin === "tj" ? "tj" : "feldart");
   const scopedCreditMemos = booksForOrigin(origin).flatMap(
     (b) => creditsByBook.get(b) ?? [],
   );
