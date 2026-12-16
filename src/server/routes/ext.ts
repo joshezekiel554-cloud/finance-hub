@@ -33,6 +33,7 @@ import { guardServiceRequest } from "../lib/service-auth.js";
 import { getTaskCards } from "../../modules/tasks-shared/task-cards.js";
 import {
   buildOpenInvoiceConditions,
+  fetchStatementCredits,
   loadAppSettings,
   renderStatementPdf,
   type StatementCreditMemoInput,
@@ -393,7 +394,7 @@ const extRoute: FastifyPluginAsync = async (app) => {
       }
       if (customer.qbCustomerId) {
         try {
-          memos = await fetchUnappliedCreditMemos(customer.qbCustomerId);
+          memos = await fetchStatementCredits(customer.qbCustomerId);
         } catch (err) {
           log.warn({ err, id }, "ext statement: credit-memo lookup failed");
         }
@@ -480,65 +481,6 @@ async function fetchInvoiceLinks(
     }
   }
   return map;
-}
-
-type QboCreditMemoRow = {
-  Id: string;
-  DocNumber?: string;
-  TxnDate?: string;
-  Balance?: number;
-  PrivateNote?: string;
-  CustomerMemo?: { value?: string };
-};
-
-async function fetchUnappliedCreditMemos(
-  qbCustomerId: string,
-): Promise<StatementCreditMemoInput[]> {
-  const realmId = env.QB_REALM_ID;
-  const tokens = await loadQbTokens(realmId);
-  if (!tokens) throw new Error(`No QB tokens for realm ${realmId}`);
-  const url = `${QBO_PROD}/v3/company/${realmId}/query`;
-  const safeId = qbCustomerId.replace(/'/g, "''");
-  const params: Record<string, string | number> = {
-    query: `SELECT * FROM CreditMemo WHERE CustomerRef = '${safeId}' AND Balance > '0'`,
-    minorversion: QBO_MINOR_VERSION,
-  };
-  const doRequest = async (token: string) =>
-    axios.get<{ QueryResponse: { CreditMemo?: QboCreditMemoRow[] } }>(url, {
-      params,
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      timeout: 30_000,
-    });
-  let res;
-  try {
-    res = await doRequest(tokens.accessToken);
-  } catch (err) {
-    const ax = err as AxiosError;
-    if (ax.response?.status === 401) {
-      const qb = new QboClient();
-      try {
-        await qb.getTerms();
-      } catch {
-        // ignore — only want the refresh side effect
-      }
-      const fresh = await loadQbTokens(realmId);
-      if (!fresh) throw new Error("QB tokens disappeared mid-refresh");
-      res = await doRequest(fresh.accessToken);
-    } else {
-      throw err;
-    }
-  }
-  const rows: StatementCreditMemoInput[] = [];
-  for (const cm of res.data.QueryResponse.CreditMemo ?? []) {
-    rows.push({
-      qbId: cm.Id,
-      docNumber: cm.DocNumber ?? null,
-      txnDate: cm.TxnDate ?? null,
-      balance: cm.Balance ?? 0,
-      description: cm.CustomerMemo?.value ?? cm.PrivateNote ?? null,
-    });
-  }
-  return rows;
 }
 
 export default extRoute;

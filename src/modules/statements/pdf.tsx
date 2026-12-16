@@ -63,6 +63,10 @@ export type StatementCreditMemoInput = {
   txnDate: string | Date | null; // ISO YYYY-MM-DD or Date
   balance: number; // positive number; renderer flips sign for display
   description?: string | null;
+  // "payment" = a customer payment not (fully) applied to an invoice; its
+  // unapplied amount is credit just like an open credit memo (operator
+  // 2026-12-16). Absent = credit memo.
+  kind?: "credit_memo" | "payment";
 };
 
 // One book's worth of statement content when rendering a multi-book
@@ -744,7 +748,7 @@ function isOverdue(
 // Build the unified, date-sorted row list consumed by the table body.
 // Invoices use issueDate as the sort key; credit memos use txnDate.
 // Falsy dates sort to the top (rare; QBO-side "missing" data).
-function buildTableRows(
+export function buildTableRows(
   invoices: StatementInvoiceInput[],
   creditMemos: StatementCreditMemoInput[],
   todayUtcMs: number,
@@ -770,9 +774,11 @@ function buildTableRows(
 
   for (const cm of creditMemos) {
     const balance = parseAmount(cm.balance);
-    const desc = cm.description
-      ? `Credit Memo #${cm.docNumber ?? `(${cm.qbId})`} — ${cm.description}`
-      : `Credit Memo #${cm.docNumber ?? `(${cm.qbId})`}`;
+    const label =
+      cm.kind === "payment"
+        ? `Unapplied payment${cm.docNumber ? ` #${cm.docNumber}` : ""}`
+        : `Credit Memo #${cm.docNumber ?? `(${cm.qbId})`}`;
+    const desc = cm.description ? `${label} — ${cm.description}` : label;
     rows.push({
       kind: "credit_memo",
       sortDate: isoDateString(cm.txnDate),

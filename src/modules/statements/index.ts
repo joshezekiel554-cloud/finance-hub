@@ -6,6 +6,7 @@ export {
   booksForOrigin,
   buildBookSections,
   scopeCreditMemosByBook,
+  fetchStatementCredits,
   loadOpenInvoicesByBook,
   resolveEffectiveOrigin,
   BOOK_LABELS,

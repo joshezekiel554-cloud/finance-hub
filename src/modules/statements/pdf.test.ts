@@ -6,7 +6,7 @@
 // cheap proof that the document was generated.
 
 import { describe, expect, it } from "vitest";
-import { renderStatementPdf } from "./pdf.js";
+import { buildTableRows, renderStatementPdf } from "./pdf.js";
 import type { Customer } from "../../db/schema/customers.js";
 import type { Invoice } from "../../db/schema/invoices.js";
 import type { AppSettingsMap } from "./settings.js";
@@ -370,5 +370,31 @@ describe("renderStatementPdf", () => {
       ],
     });
     expect(buf.slice(0, 4).toString("utf-8")).toBe("%PDF");
+  });
+});
+
+describe("buildTableRows — unapplied payments (2026-12-16)", () => {
+  it("lists an unapplied payment as a negative credit row next to credit memos", () => {
+    const rows = buildTableRows(
+      [],
+      [
+        { qbId: "cm-1", docNumber: "17995CR", txnDate: "2026-04-10", balance: 100 },
+        {
+          kind: "payment",
+          qbId: "payment:55",
+          docNumber: "CHK1042",
+          txnDate: "2026-04-12",
+          balance: 250,
+          description: "$250.00 of $900.00 not yet applied",
+        },
+      ],
+      Date.UTC(2026, 4, 1),
+    );
+    expect(rows.map((r) => r.description)).toEqual([
+      "Credit Memo #17995CR",
+      "Unapplied payment #CHK1042 — $250.00 of $900.00 not yet applied",
+    ]);
+    expect(rows[1]!.openAmount).toContain("250.00");
+    expect(rows[1]!.openAmount).toMatch(/-|\(/);
   });
 });
