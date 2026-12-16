@@ -776,7 +776,7 @@ export function buildTableRows(
     const balance = parseAmount(cm.balance);
     const label =
       cm.kind === "payment"
-        ? `Unapplied payment${cm.docNumber ? ` #${cm.docNumber}` : ""}`
+        ? `Payment received (unapplied)${cm.docNumber ? ` #${cm.docNumber}` : ""}`
         : `Credit Memo #${cm.docNumber ?? `(${cm.qbId})`}`;
     const desc = cm.description ? `${label} — ${cm.description}` : label;
     rows.push({
@@ -806,7 +806,9 @@ type BookComputed = {
   rows: TableRow[];
   open: number;
   overdue: number;
-  credits: number;
+  credits: number; // memoCredits + paymentCredits
+  memoCredits: number;
+  paymentCredits: number;
 };
 
 function computeBook(
@@ -824,10 +826,13 @@ function computeBook(
     const b = parseAmount(inv.balance);
     return isOverdue(inv.dueDate, b, todayUtcMs) ? acc + b : acc;
   }, 0);
-  const credits = bookCreditMemos.reduce(
-    (acc, cm) => acc + parseAmount(cm.balance),
-    0,
-  );
+  const sumOf = (kind: "payment" | "memo") =>
+    bookCreditMemos
+      .filter((cm) => (cm.kind === "payment") === (kind === "payment"))
+      .reduce((acc, cm) => acc + parseAmount(cm.balance), 0);
+  const memoCredits = sumOf("memo");
+  const paymentCredits = sumOf("payment");
+  const credits = memoCredits + paymentCredits;
   return {
     label,
     summaryLabel,
@@ -835,6 +840,8 @@ function computeBook(
     open,
     overdue,
     credits,
+    memoCredits,
+    paymentCredits,
   };
 }
 
@@ -884,6 +891,8 @@ function StatementDocument({
   const totalOpenBalance = bookList.reduce((a, b) => a + b.open, 0);
   const totalOverdueBalance = bookList.reduce((a, b) => a + b.overdue, 0);
   const totalCreditMemos = bookList.reduce((a, b) => a + b.credits, 0);
+  const totalMemoCredits = bookList.reduce((a, b) => a + b.memoCredits, 0);
+  const totalPaymentCredits = bookList.reduce((a, b) => a + b.paymentCredits, 0);
   const netOverdue = Math.max(0, totalOverdueBalance - totalCreditMemos);
   const totalDue = Math.max(0, totalOpenBalance - totalCreditMemos);
 
@@ -906,10 +915,16 @@ function StatementDocument({
         valueColor: b.overdue > 0 ? COLOR_OVERDUE : undefined,
       },
       {
-        label: `Available credits${suffix}`,
-        value: formatMoney(-b.credits),
-        valueColor: b.credits === 0 ? COLOR_LABEL : undefined,
+        label: `Unapplied credit memos${suffix}`,
+        value: formatMoney(-b.memoCredits),
+        valueColor: b.memoCredits === 0 ? COLOR_LABEL : undefined,
       },
+      // Payments received but not yet matched to an invoice (operator
+      // 2026-12-16: their own line under the credit memos). Shown only
+      // when there are some.
+      ...(b.paymentCredits > 0
+        ? [{ label: `Unapplied payments${suffix}`, value: formatMoney(-b.paymentCredits) }]
+        : []),
       {
         label: `Net overdue (after credits)${suffix}`,
         value: formatMoney(bookNetOverdue),
@@ -937,10 +952,13 @@ function StatementDocument({
       valueColor: totalOverdueBalance > 0 ? COLOR_OVERDUE : undefined,
     },
     {
-      label: "Overall credits available",
-      value: formatMoney(-totalCreditMemos),
-      valueColor: totalCreditMemos === 0 ? COLOR_LABEL : undefined,
+      label: "Overall unapplied credit memos",
+      value: formatMoney(-totalMemoCredits),
+      valueColor: totalMemoCredits === 0 ? COLOR_LABEL : undefined,
     },
+    ...(totalPaymentCredits > 0
+      ? [{ label: "Overall unapplied payments", value: formatMoney(-totalPaymentCredits) }]
+      : []),
     {
       label: "Overall net overdue (after credits)",
       value: formatMoney(netOverdue),

@@ -392,7 +392,7 @@ describe("buildTableRows — unapplied payments (2026-12-16)", () => {
     );
     expect(rows.map((r) => r.description)).toEqual([
       "Credit Memo #17995CR",
-      "Unapplied payment #CHK1042 — $250.00 of $900.00 not yet applied",
+      "Payment received (unapplied) #CHK1042 — $250.00 of $900.00 not yet applied",
     ]);
     expect(rows[1]!.openAmount).toContain("250.00");
     expect(rows[1]!.openAmount).toMatch(/-|\(/);
