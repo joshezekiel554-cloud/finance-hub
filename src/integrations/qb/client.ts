@@ -668,6 +668,15 @@ export class QboClient {
     return result;
   }
 
+  // Every SalesReceipt for a customer, newest first — the paid-upfront
+  // counterpart of findInvoicesForCustomer (returns lookups need both).
+  async findSalesReceiptsForCustomer(customerId: string): Promise<QboSalesReceipt[]> {
+    return this.queryAll<QboSalesReceipt>(
+      `SELECT * FROM SalesReceipt WHERE CustomerRef = '${escapeQboLiteral(customerId)}' ORDERBY TxnDate DESC`,
+      (r) => r.QueryResponse.SalesReceipt,
+    );
+  }
+
   async getSalesReceiptById(
     salesReceiptId: string,
   ): Promise<QboSalesReceipt | null> {

@@ -162,6 +162,26 @@ function computeDiscountPct(invoice: QboInvoice): number | null {
   }
 }
 
+/**
+ * The customer's sales documents, newest first: invoices AND sales receipts.
+ * Paid-upfront customers (e.g. Namery Gifts) only have SalesReceipts, which
+ * share the Invoice Line shape — searching invoices alone found nothing for
+ * them (operator 2026-12-17). A failed receipt query falls back to invoices.
+ */
+async function findSalesDocsForCustomer(
+  qbo: QboClient,
+  qboCustomerId: string,
+): Promise<QboInvoice[]> {
+  const [invoices, receipts] = await Promise.all([
+    qbo.findInvoicesForCustomer(qboCustomerId),
+    qbo.findSalesReceiptsForCustomer(qboCustomerId).catch(() => []),
+  ]);
+  if (receipts.length === 0) return invoices;
+  return [...invoices, ...(receipts as unknown as QboInvoice[])].sort((a, b) =>
+    (b.TxnDate ?? "").localeCompare(a.TxnDate ?? ""),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // lookupItemPriceForCustomer
 // ---------------------------------------------------------------------------
@@ -178,7 +198,7 @@ export async function lookupItemPriceForCustomer(
 ): Promise<LookupItemPriceResult | null> {
   const qbo = input.qbo ?? qboOverride ?? new QboClient();
 
-  const invoices = await qbo.findInvoicesForCustomer(input.qboCustomerId);
+  const invoices = await findSalesDocsForCustomer(qbo, input.qboCustomerId);
   const match = await findMatchingInvoice(qbo, invoices, input.qbItemId, input.sku);
   if (!match) return null;
 
@@ -220,7 +240,7 @@ export async function findOriginalInvoiceForItem(
 ): Promise<FindOriginalInvoiceResult | null> {
   const qbo = input.qbo ?? qboOverride ?? new QboClient();
 
-  const invoices = await qbo.findInvoicesForCustomer(input.qboCustomerId);
+  const invoices = await findSalesDocsForCustomer(qbo, input.qboCustomerId);
   const match = await findMatchingInvoice(qbo, invoices, input.qbItemId, input.sku);
   if (!match) return null;
 

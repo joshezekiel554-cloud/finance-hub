@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Hoisted mock for QboClient — mock findInvoicesForCustomer
 // ---------------------------------------------------------------------------
 const findInvoicesForCustomerMock = vi.hoisted(() => vi.fn());
+const findSalesReceiptsForCustomerMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const getItemByIdMock = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 const getItemsBySkuMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 
 vi.mock("../../integrations/qb/client.js", () => ({
   QboClient: vi.fn().mockImplementation(() => ({
     findInvoicesForCustomer: findInvoicesForCustomerMock,
+    findSalesReceiptsForCustomer: findSalesReceiptsForCustomerMock,
     getItemById: getItemByIdMock,
     getItemsBySku: getItemsBySkuMock,
   })),
@@ -441,5 +443,36 @@ describe("SKU-sibling fallback", () => {
     getItemsBySkuMock.mockResolvedValue([{ Id: "1917", Name: "Gold", Sku: "PHCR01G" }]);
     const result = await lookupItemPriceForCustomer({ qboCustomerId: "48", qbItemId: "1917" });
     expect(result).toBeNull();
+  });
+});
+
+describe("sales receipts (paid-upfront customers, 2026-12-17)", () => {
+  beforeEach(() => {
+    findInvoicesForCustomerMock.mockReset();
+    findSalesReceiptsForCustomerMock.mockReset();
+  });
+
+  it("finds the item on a SalesReceipt when no invoice billed it", async () => {
+    findInvoicesForCustomerMock.mockResolvedValue([
+      makeInvoice("inv-1", "110922", "2026-11-26", [makeSalesLine("ITEM-OTHER", 19, 4)]),
+    ]);
+    findSalesReceiptsForCustomerMock.mockResolvedValue([
+      makeInvoice("sr-1", "110599", "2026-11-16", [makeSalesLine("ITEM-1", 44, 2)]),
+    ]);
+    const result = await lookupItemPriceForCustomer({ qboCustomerId: "1161", qbItemId: "ITEM-1" });
+    expect(result).toMatchObject({ unitPrice: "44.0000", originalInvoiceDocNumber: "110599", originalInvoiceDate: "2026-11-16" });
+  });
+
+  it("prefers the newest document across invoices and receipts, and survives a receipt query failure", async () => {
+    findInvoicesForCustomerMock.mockResolvedValue([
+      makeInvoice("inv-1", "100", "2026-01-01", [makeSalesLine("ITEM-1", 30, 1)]),
+    ]);
+    findSalesReceiptsForCustomerMock.mockResolvedValue([
+      makeInvoice("sr-1", "200", "2026-06-01", [makeSalesLine("ITEM-1", 40, 1)]),
+    ]);
+    expect((await findOriginalInvoiceForItem({ qboCustomerId: "c", qbItemId: "ITEM-1" }))?.docNumber).toBe("200");
+
+    findSalesReceiptsForCustomerMock.mockRejectedValue(new Error("qbo down"));
+    expect((await findOriginalInvoiceForItem({ qboCustomerId: "c", qbItemId: "ITEM-1" }))?.docNumber).toBe("100");
   });
 });
