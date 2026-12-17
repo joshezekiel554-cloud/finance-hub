@@ -11,7 +11,7 @@
 // "non_seasonal" items are included in the breakdown for display but
 // excluded from the threshold denominator.
 //
-// QBO invoice data is queried live via findInvoicesForCustomer — we filter
+// QBO invoice + sales-receipt data is queried live — we filter
 // client-side for invoices within the season date window (cheaper than
 // a per-invoice item query against QBO's DSL, which isn't reliable across
 // minor versions). Only line items whose ItemRef.value is in the season's
@@ -155,7 +155,14 @@ export async function runEligibility(
 
   if (seasonalItemIds.size > 0) {
     const qbo = new QboClient();
-    const invoices = await qbo.findInvoicesForCustomer(qbCustomerId);
+    // Invoices AND sales receipts: paid-upfront customers (e.g. Namery
+    // Gifts) buy on SalesReceipts, which share the Invoice Line shape
+    // (operator 2026-12-17). A failed receipt query keeps invoices only.
+    const [invoiceDocs, receiptDocs] = await Promise.all([
+      qbo.findInvoicesForCustomer(qbCustomerId),
+      qbo.findSalesReceiptsForCustomer(qbCustomerId).catch(() => []),
+    ]);
+    const invoices = [...invoiceDocs, ...(receiptDocs as unknown as typeof invoiceDocs)];
 
     for (const inv of invoices) {
       const txnDate = inv.TxnDate ?? "";

@@ -119,9 +119,11 @@ vi.mock("../../db/index.js", () => ({ db: mockDb }));
 
 // QBO mock
 const findInvoicesForCustomerMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const findSalesReceiptsForCustomerMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock("../../integrations/qb/client.js", () => ({
   QboClient: vi.fn().mockImplementation(() => ({
     findInvoicesForCustomer: findInvoicesForCustomerMock,
+    findSalesReceiptsForCustomer: findSalesReceiptsForCustomerMock,
   })),
 }));
 
@@ -192,6 +194,8 @@ function setupStandardDb(extraRmaRows: unknown[] = []) {
 beforeEach(() => {
   findInvoicesForCustomerMock.mockReset();
   findInvoicesForCustomerMock.mockResolvedValue([]);
+  findSalesReceiptsForCustomerMock.mockReset();
+  findSalesReceiptsForCustomerMock.mockResolvedValue([]);
 });
 
 // ---------------------------------------------------------------------------
@@ -424,5 +428,21 @@ describe("runEligibility", () => {
     expect(result.customerSeasonalPurchases).toBe("600.00");
     expect(result.perInvoice).toHaveLength(1);
     expect(result.perInvoice[0]!.amount).toBe("600.00");
+  });
+});
+
+describe("runEligibility — sales receipts (2026-12-17)", () => {
+  it("counts seasonal items bought on SalesReceipts (paid-upfront customers)", async () => {
+    setupStandardDb([]);
+    findInvoicesForCustomerMock.mockResolvedValue([makeQboInvoice("18001", "2026-03-15", 600)]);
+    findSalesReceiptsForCustomerMock.mockResolvedValue([makeQboInvoice("110599", "2026-03-20", 400)]);
+    const result = await runEligibility({
+      customerId: "cust-1",
+      qbCustomerId: "QB-CUST-1",
+      seasonId: "season-1",
+      proposedItems: [{ lineTotal: "400.00", classification: "seasonal_current" }],
+    });
+    expect(result.customerSeasonalPurchases).toBe("1000.00");
+    expect(result.cumulativeReturnPct).toBe("40.00");
   });
 });

@@ -19,9 +19,14 @@ export async function getPriorInvoiceItems(
   qbCustomerId: string,
   qbo: QboClient = new QboClient(),
 ): Promise<PriorInvoiceItemsResult> {
-  const invoices = await qbo.findInvoicesForCustomer(qbCustomerId);
+  // Sales receipts too — paid-upfront customers buy on SalesReceipts
+  // (operator 2026-12-17). A failed receipt query keeps invoices only.
+  const [invoices, receipts] = await Promise.all([
+    qbo.findInvoicesForCustomer(qbCustomerId),
+    qbo.findSalesReceiptsForCustomer(qbCustomerId).catch(() => []),
+  ]);
   const ids = new Set<string>();
-  for (const inv of invoices) {
+  for (const inv of [...invoices, ...receipts]) {
     for (const line of inv.Line ?? []) {
       const id = line.SalesItemLineDetail?.ItemRef?.value;
       if (id) ids.add(id);
